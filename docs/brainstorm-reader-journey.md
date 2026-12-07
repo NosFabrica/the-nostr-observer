@@ -20,7 +20,7 @@ The design and the reader's experience are Brainstorm's to settle and are shown 
 | Step | What the reader does | Needs |
 |---|---|---|
 | 1 | Answers three questions: where they are, their teams, what they love reading about. A small front page fills in as they answer. | New settings (section 1) |
-| 2 | Chooses who prints: their Assistant every morning, or their own Claude. | MCP tools (section 3) |
+| 2 | Chooses who prints: their Assistant every morning, or their own AI app (Claude, or another that supports MCP), which needs no AI key. | MCP tools (section 3) |
 | 3 | The paper arrives each morning with their weather, fixtures and a band per topic. | The page and its checks (section 2) |
 | 4 | Reads it in Brainstorm, in the app's own light or dark: days across the top, every setting in one panel. | Nothing new: it uses today's params |
 
@@ -91,13 +91,15 @@ Step 3's still is the page we would like to reach. Checked against `JsoupPaperBo
   already an allowed attribute), with published copies carrying no such class and staying
   newsprint? If not, Brainstorm keeps the paper light and frames it.
 
-## 3. A reader's own Claude as a printer
+## 3. A reader's own AI app as a printer
 
 The `nostr-observer` skill here already prints with Claude Code as the writer, for someone with a
-checkout. The journey's second printer is the same idea for a reader without one: they add
-Brainstorm's MCP to Claude once, and each morning Claude reads the day's digest and the reader's
-settings, writes the page, and hands it back to be checked and kept. The model work runs on the
-reader's own plan.
+checkout. The journey's second printer is the same idea for a reader without one, in whichever app
+they use: they add Brainstorm's MCP once to Claude, or to another app that supports MCP, and each
+morning that app reads the day's digest and the reader's settings, writes the page, and hands it
+back to be checked and kept. The model work runs on that app's own plan, so this printer
+needs no AI key. The other printers are unchanged: the paper is written with the reader's AI key
+(NIP-FA), on whichever model the schedule names.
 
 It needs five tools: is the trust network ready, read the settings, change the settings, get the
 day's digest, and hand in a page (which runs the same page checks and refuses what fails).
@@ -105,10 +107,10 @@ day's digest, and hand in a page (which runs the same page checks and refuses wh
 - **3a.** Brainstorm's MCP has eleven tools today, none about the paper. Its written rules exclude
   tools that start runs, sign or publish, and put posts in a separate Relay MCP. Given that, where
   would these five belong: the Relay MCP, a surface of their own beside this service, or nowhere?
-- **3b.** The settings are encrypted between the reader and their Assistant. Should a
-  Claude-written paper require the Assistant to be named on the schedule, so a server can read the
+- **3b.** The settings are encrypted between the reader and their Assistant. Should an
+  app-written paper require the Assistant to be named on the schedule, so a server can read the
   settings and publish the accepted page as the Assistant does for its own?
-- **3c.** Whose Observer site does a Claude-written paper appear on: the Assistant's, as above, or
+- **3c.** Whose Observer site does an app-written paper appear on: the Assistant's, as above, or
   held for the reader to publish from their own app?
 
 ## For information
