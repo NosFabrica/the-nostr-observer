@@ -37,8 +37,14 @@ These win over anything written here. Read them instead of a summary.
 ## Settled
 
 - **The writer is the reader's own AI key** (NIP-FA), called in the OpenAI Chat Completions
-  format at the key's own URL. There is no NosFabrica-wide model key. The Assistant prints
-  with the Assistant's own NIP-FA list.
+  format at the key's own URL. The Assistant prints with the Assistant's own NIP-FA list.
+  **One exception, decided 2026-12-08:** for a reader with **no AI model yet** (no key in the
+  Assistant's list, none of their own, none named in the schedule), the Assistant's service may
+  print with Brainstorm's fallback writer (GetSoundAI's model, at Brainstorm's expense), at most
+  once a day; a key that is there always wins, and one that fails is never replaced. Only the
+  service has it: Amethyst and the apps print with the reader's key. See
+  [`service/README.md`](../service/README.md#brainstorms-fallback-writer). Quartz's
+  `2026-11-11-observer-site.md` still says otherwise and needs the same change.
 - **A fixed 24-hour window.** **The model writes the whole document**; the engine inserts the
   house stylesheet into it (Amethyst's `insertHouseCss`) before the page checks. **Only pages that pass the page checks** are shown or published. **Art is
   hotlinked**, never downloaded. **No NSFW classification**: the reader's lens is the

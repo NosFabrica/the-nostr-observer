@@ -21,6 +21,7 @@ import com.vitorpamplona.quartz.nip5aStaticWebsites.observer.ObserverEditions
 import com.vitorpamplona.quartz.nip5aStaticWebsites.observer.ObserverEditionsCodec
 import com.vitorpamplona.quartz.nip5aStaticWebsites.observer.ObserverParams
 import com.vitorpamplona.quartz.nip5aStaticWebsites.observer.ObserverSite
+import com.vitorpamplona.quartz.nipFAAgentKeys.tags.AgentKeyTag
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
@@ -191,6 +192,35 @@ class RunnerEngineTest : RunnerWorld() {
             pressWith(listOf(note), standard).print(openRouter, "anthropic/claude-sonnet-4.5", owner.pubKey, "Vitor", PrintOptions())
             assertTrue(standard.bodies.none { it.contains(""""reasoning":""") || it.contains(""""reasoning_effort":""") })
             assertTrue(standard.bodies.all { it.contains(""""max_tokens":""") })
+        }
+
+    @Test
+    fun theFallbacksEndUserGoesOnEveryCallAndNothingElseSendsOne() =
+        runBlocking {
+            val note = note()
+            val fallback = FakeAi(200 to plan(note), 200 to page(note))
+            val printed =
+                pressWith(listOf(note), fallback).print(
+                    AgentKeyTag("sk-fallback-secret-5150", "https://fallback.example/v1"),
+                    "brainstorm-observer",
+                    owner.pubKey,
+                    "Vitor",
+                    PrintOptions(listed = AgentModel("brainstorm-observer", maxOutputTokens = 32_000), endUser = owner.pubKey),
+                )
+            assertIs<PrintResult.Printed>(printed)
+            assertEquals(2, fallback.bodies.size)
+            assertTrue(fallback.bodies.all { it.contains("\"user\":\"${owner.pubKey}\"") }, fallback.bodies.toString())
+            // The endpoint's cap is the most either call asks for.
+            val asked =
+                fallback.bodies.flatMap { b ->
+                    Regex("\"max_tokens\":(\\d+)").findAll(b).map { it.groupValues[1].toInt() }.toList()
+                }
+            assertEquals(2, asked.size)
+            assertTrue(asked.all { it <= 32_000 }, asked.toString())
+
+            val own = FakeAi(200 to plan(note), 200 to page(note))
+            pressWith(listOf(note), own).print(openRouter, "anthropic/claude-sonnet-4.5", owner.pubKey, "Vitor", PrintOptions())
+            assertTrue(own.bodies.none { it.contains("\"user\":\"") }, own.bodies.toString())
         }
 
     @Test

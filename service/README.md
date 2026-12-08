@@ -91,6 +91,8 @@ tables: it learns that an occurrence is settled from the `200` this service answ
     endpoint the Assistant's list doesn't have, the run fails with `KEY_NOT_GIVEN`, with or
     without a `model` param: the reader chose to spend there, and no other provider's key is
     used instead. It is looked at again only when the Assistant's kind 12000 changes.
+    With no usable key at all, and when the deployment configures one, Brainstorm's fallback
+    writer prints instead ([below](#brainstorms-fallback-writer)); otherwise `NO_KEY`.
 11. Refuses a key URL that is loopback, private or internal (`REFUSED_URL`) or a Tor onion
     (`UNREACHABLE_ONION`), and never tries another key. For a Routstr key, checks its balance
     first (below).
@@ -131,6 +133,41 @@ An outcome the owner can fix (no 10063, no 10040, no key, no model, a low balanc
 so the runner keeps waking; for an hour (until the occurrence ends, for one that can't change)
 such a wake reads the key and the schedule again but stops there, settled in memory, and one that
 turned on the Assistant's keys is looked at again as soon as its kind 12000 changes.
+
+## Brainstorm's fallback writer
+
+For an owner with **no AI model yet**, Brainstorm prints with its own writer, an OpenAI-compatible
+endpoint the deployment configures (`FALLBACK_*`; GetSoundAI's `brainstorm-observer` today), at
+Brainstorm's expense (`FallbackWriter`). Off unless configured. It replaces only today's `NO_KEY`,
+and only when all of these hold:
+
+- the Assistant's kind 12000 holds no usable key;
+- the schedule names no `key` (one that does chose where to spend: `NO_KEY`, as before; a `model`
+  param alone is ignored, since it names another provider's model);
+- the **owner** has no kind 12000 of their own on their write relays (read with the same majority
+  rule; too few answering is `NO_QUORUM`). An owner with a list has a model they haven't given the
+  Assistant yet: that is theirs to give, so `NO_KEY`;
+- their newest run in `observer.runs` is at least 20 hours older than this occurrence: one edition
+  a day on Brainstorm's account, whatever the schedule's expression (`FALLBACK_USED` otherwise).
+
+A key that is there always wins, and one that fails is never replaced by the fallback.
+
+Each call carries OpenAI's `user` field set to the owner (`EndUserField`), which the endpoint
+requires, and asks for at most `FALLBACK_MAX_TOKENS`, at Standard effort (`effort=deep` is not
+asked of it: the knobs are other providers' fields). The edition records the fallback's model as
+its `model`.
+
+- **Full here**: all `FALLBACK_PARALLELISM` slots printing: `FALLBACK_BUSY`, before the claim, so no
+  row; the next wake tries again.
+- **Down or full there**: any failure before the first answer forgets the claim and settles
+  `FALLBACK_UNAVAILABLE` for 15 minutes, then tries again, until the occurrence ends. After an
+  answer, a failure ends the run like any other (it may have been billed).
+- A key the owner adds meanwhile is used at once: both fallback outcomes are decided again when
+  the Assistant's kind 12000 changes.
+
+The endpoint has to accept the service's address (GetSoundAI allowlists by IP). The key is
+never logged; log lines name the endpoint by host (`fallback writer: FallbackWriter(host=…)` at
+start) and a fallback print's outcome with `detail=fallback`.
 
 ## The papers still waiting
 
@@ -173,6 +210,11 @@ makes the service do what that schedule asks, which it reads and checks itself, 
 needs no token. An owner who takes printing back publishes a schedule without the `p`, and the
 service stops at the next wake or retry pass that reads it (step 5), a pending paper included.
 
+A reader printed by the fallback writer has their reading (public posts, read through their lens)
+and their pubkey sent to that endpoint's provider. Brainstorm says so where the reader meets it
+("Brainstorm's model, run by GetSoundAI", with a way to add their own), before the Assistant is
+named; the service doesn't ask again.
+
 ## Cost per wake
 
 A wake answered from its `runs` row costs one indexed read of Postgres. Otherwise, for the owner:
@@ -183,6 +225,9 @@ not due, or settled in memory, stops there.
 A due one adds: the two sites (one REQ each), the editions file from Blossom, the 10063, 10040
 and kind 0, the 12000 and its decrypt, the re-read of the schedule, the claim; for a Routstr key,
 its `/v1/models` (or `/v1/info` once) and `/v1/balance/info`. Then the print and the publish.
+
+For an owner with no key and a fallback configured, the owner's own kind 12000 is read once more
+(their write relays, with the majority rule) and their newest `runs` row, before the print.
 
 ## Never logged
 
@@ -237,6 +282,9 @@ Postgres is reached by JDBC, outside the guard: its address is the operator's, n
 | `GRACE_SECONDS` | `498` | on SIGTERM, how long the prints under way may still take |
 | `OBSERVER_SEARCH_RELAY` | `wss://search.brainstorm.world` | the ranked relay the press reads |
 | `INDEX_RELAYS` | the search relay (Brainstorm's index relay is the same) | comma-separated; where schedules, relay lists, 10063, 10040 and kind 0 are found beside the owner's own relays. Public relays only |
+| `FALLBACK_URL`, `FALLBACK_KEY`, `FALLBACK_MODEL` | unset: no fallback | Brainstorm's writer for owners with no AI model yet (below): an `https` OpenAI-compatible root (`https://host/v1`), its key, its model. All three or none. The key is a secret: from a k8s Secret |
+| `FALLBACK_MAX_TOKENS` | `32000` | the most one fallback call asks for (1 to 200,000): the endpoint's own cap |
+| `FALLBACK_PARALLELISM` | `1` | fallback prints at once **per process** (1 to 64); with several replicas the endpoint sees this times the replicas |
 
 ## Deploying beside brainstorm_server
 

@@ -137,6 +137,7 @@ abstract class RunnerWorld {
         routstr: RoutstrFunds = RoutstrFunds(NoRoutstrNode),
         models: suspend (AgentKeyTag) -> List<AgentModel> = { listedModels },
         nostr: RunnerNostr = RunnerNostr(access, setOf(index), null, now = { clock }),
+        fallback: FallbackWriter? = null,
     ) = ObserverRunner(
         api = api,
         nostr = nostr,
@@ -148,5 +149,6 @@ abstract class RunnerWorld {
         accepting = accepting,
         pending = pending,
         routstr = routstr,
+        fallback = fallback,
     )
 }
