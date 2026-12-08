@@ -46,6 +46,8 @@ class ServiceConfig(
     val keysFile: Path = Paths.get(FernetKeyFile.DEFAULT_PATH),
     /** On SIGTERM, how long the prints under way may still take before the process exits anyway. */
     val graceSeconds: Long = DEFAULT_GRACE_SECONDS,
+    /** Brainstorm's writer for owners with no AI model yet; null (the default) leaves them `NO_KEY`. Holds a secret. */
+    val fallback: FallbackWriter? = null,
 ) {
     companion object {
         const val DEFAULT_SEARCH_RELAY = "wss://search.brainstorm.world"
@@ -80,6 +82,7 @@ class ServiceConfig(
                 searchRelay = search,
                 keysFile = Paths.get(value("NSEC_KEYS_FILE") ?: FernetKeyFile.DEFAULT_PATH),
                 graceSeconds = number("GRACE_SECONDS", 0L..3_600L) ?: DEFAULT_GRACE_SECONDS,
+                fallback = FallbackWriter.fromEnv({ value(it) }, { name, range -> number(name, range) }),
             )
         }
     }
@@ -166,7 +169,10 @@ fun main() {
             pending = pending,
             // Only ever the key's own node; through the same guarded client as the print.
             routstr = RoutstrFunds(HttpRoutstrNode(http)),
+            fallback = config.fallback,
         )
+    // The host and the model only: never the key.
+    Log.i(TAG) { config.fallback?.let { "fallback writer: $it" } ?: "fallback writer: off" }
     val service = WakeService(runner, runStore, pending, runs, config.parallelism, accepting = { !stopping.get() })
     val server =
         try {

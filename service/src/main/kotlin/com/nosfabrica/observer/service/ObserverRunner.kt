@@ -177,6 +177,22 @@ enum class RunOutcome {
     /** No `model` param and the endpoint lists none. */
     NO_MODEL,
 
+    /**
+     * The owner has no model and their newest run is less than [ObserverRunner.FALLBACK_GAP_SECONDS]
+     * old: Brainstorm's [FallbackWriter] prints at most one edition a day. Nothing spent.
+     */
+    FALLBACK_USED,
+
+    /** Every fallback slot of this process is printing: nothing spent, no row, the next wake tries again. */
+    FALLBACK_BUSY,
+
+    /**
+     * The [FallbackWriter]'s endpoint failed before its first answer (down, full, refusing): nothing
+     * spent, the claim forgotten, tried again [ObserverRunner.FALLBACK_RETRY_SECONDS] later, until
+     * the occurrence ends.
+     */
+    FALLBACK_UNAVAILABLE,
+
     /** The ranking isn't projected yet: nothing was spent (the claim is forgotten), the next wake tries again. */
     NOT_READY,
     WRITER_FAILED,
@@ -215,6 +231,11 @@ class PrintOptions(
     val context: EditionContext = EditionContext(),
     /** The model as its endpoint lists it (its output limit, its context); null when it isn't listed. */
     val listed: AgentModel? = null,
+    /**
+     * Sent as OpenAI's `user` field on every call ([EndUserField]) when set: the owner, for the
+     * [FallbackWriter], whose endpoint requires the end user's id. Null sends none, as before.
+     */
+    val endUser: HexKey? = null,
 )
 
 /**
@@ -248,7 +269,8 @@ class PressPrinter(
         readerName: String,
         options: PrintOptions,
     ): PrintResult =
-        cancellingCalls(http) { tracked ->
+        cancellingCalls(http) { cancellable ->
+            val tracked = options.endUser?.let { withEndUser(cancellable, it) } ?: cancellable
             // The output limit is the listed model's; unlisted, the engine's defaults.
             val limits = options.listed?.takeIf { it.id == model } ?: AgentModel(model)
             var answered = 0
@@ -276,6 +298,22 @@ class PressPrinter(
             }
         }
 }
+
+/** [http] whose AI calls carry [user] as OpenAI's `user` field ([EndUserField], first of the client's interceptors). */
+private fun withEndUser(
+    http: IRoleBasedHttpClientBuilder,
+    user: HexKey,
+): IRoleBasedHttpClientBuilder =
+    object : IRoleBasedHttpClientBuilder {
+        override fun okHttpClientForMoney(url: String) =
+            http
+                .okHttpClientForMoney(url)
+                .newBuilder()
+                .apply { interceptors().add(0, EndUserField(user)) }
+                .build()
+
+        override fun okHttpClientForUploads(url: String) = http.okHttpClientForUploads(url)
+    }
 
 /** The writer failed on a later call of a print whose first call was answered (and paid for). */
 class AfterAnswerException(
@@ -347,7 +385,12 @@ class ObserverRunner(
     private val routstr: RoutstrFunds = RoutstrFunds(NoRoutstrNode),
     /** The longest the `/models` listing may take: it is asked before a print, and a stopping service waits for it. */
     private val modelsTimeoutMs: Long = MODELS_TIMEOUT_MS,
+    /** Brainstorm's writer for an owner with no AI model yet ([FallbackWriter]); null: such an owner is [RunOutcome.NO_KEY]. */
+    private val fallback: FallbackWriter? = null,
 ) {
+    /** The fallback's prints at once in this process: its endpoint's own limit, not the owners' [WakeService] slots. */
+    private val fallbackSlots = fallback?.let { Semaphore(it.parallelism) }
+
     /**
      * What this service already settled for an owner's occurrence, so a wake (the runner wakes
      * again every few minutes until a `runs` row exists, and a fixable outcome writes none) doesn't
@@ -637,7 +680,12 @@ class ObserverRunner(
             outcome: RunOutcome,
             detail: String? = null,
         ): RunOutcome {
-            val until = if (outcome in FIXABLE) minOf(at + FIXABLE_RETRY_SECONDS, nextDue) else nextDue
+            val until =
+                when {
+                    outcome == RunOutcome.FALLBACK_UNAVAILABLE -> minOf(at + FALLBACK_RETRY_SECONDS, nextDue)
+                    outcome in FIXABLE -> minOf(at + FIXABLE_RETRY_SECONDS, nextDue)
+                    else -> nextDue
+                }
             settled[owner] = Settled(event.id, occurrence, outcome, until, keysId?.takeIf { outcome in KEY_DEPENDENT })
             return report(owner, outcome, detail)
         }
@@ -665,38 +713,72 @@ class ObserverRunner(
         if (servers.isEmpty()) return settle(RunOutcome.NO_SERVERS)
         if (!hasLens(owner, ownerRelays)) return settle(RunOutcome.NO_LENS)
 
-        val key =
+        val own =
             when (val keys = assistantKey(pair, task, event, assistantRelays)) {
                 KeyRead.NoQuorum -> return report(owner, RunOutcome.NO_QUORUM, "kind 12000")
                 is KeyRead.Read -> {
                     keysId = keys.listId
                     keys.key
                 }
-            } ?: return settle(RunOutcome.NO_KEY)
+            }
         // The `key` param names an endpoint: never another provider's key instead, model param or not.
         val choice = ObserverParams.keyChoice(task)
-        if (choice != null && !choice.isAt(key)) return settle(RunOutcome.KEY_NOT_GIVEN)
-        // SSRF: the service is inside Brainstorm's network. The guarded client checks again at connect time.
-        UrlGuard.refusal(key.url)?.let {
-            return settle(
-                if (it ==
-                    UrlGuard.ONION
-                ) {
-                    RunOutcome.UNREACHABLE_ONION
-                } else {
-                    RunOutcome.REFUSED_URL
-                },
-                it,
-            )
-        }
-        var listed: List<AgentModel>? = null
+        val writer: FallbackWriter?
+        val key: AgentKeyTag
+        val model: String
+        val effort: WritingEffort
+        val listedModel: AgentModel?
+        if (own == null) {
+            // Brainstorm's fallback is for an owner with no model yet, and only that: one who named a
+            // key chose to spend there, as with a key the Assistant lacks.
+            writer = fallback?.takeIf { choice == null } ?: return settle(RunOutcome.NO_KEY)
+            // An owner with a key list of their own has a model, not yet given to the Assistant:
+            // theirs to give, never printed on Brainstorm's account instead.
+            val (ownList, quorum) = nostr.newestWithQuorum(owner, ownerRelays, keyListFilter(owner))
+            if (!quorum) return report(owner, RunOutcome.NO_QUORUM, "owner's kind 12000")
+            if (ownList != null) return settle(RunOutcome.NO_KEY)
+            // At most one edition a day on Brainstorm's account, whatever the schedule's expression says.
+            val newest =
+                try {
+                    runs.occurrences(TASK, owner, 1).firstOrNull()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return report(owner, RunOutcome.RECORDS_UNAVAILABLE, e.javaClass.simpleName)
+                }
+            if (newest != null && occurrence - newest < FALLBACK_GAP_SECONDS) return settle(RunOutcome.FALLBACK_USED)
+            key = writer.key
+            model = writer.model
+            // Standard only: the effort knobs are other providers' fields, which the fallback's endpoint refuses.
+            effort = WritingEffort.STANDARD
+            listedModel = AgentModel(model, maxOutputTokens = writer.maxOutputTokens)
+        } else {
+            writer = null
+            key = own
+            if (choice != null && !choice.isAt(key)) return settle(RunOutcome.KEY_NOT_GIVEN)
+            // SSRF: the service is inside Brainstorm's network. The guarded client checks again at connect time.
+            UrlGuard.refusal(key.url)?.let {
+                return settle(
+                    if (it ==
+                        UrlGuard.ONION
+                    ) {
+                        RunOutcome.UNREACHABLE_ONION
+                    } else {
+                        RunOutcome.REFUSED_URL
+                    },
+                    it,
+                )
+            }
+            var listed: List<AgentModel>? = null
 
-        suspend fun listed() = listed ?: listModels(key).also { listed = it }
-        val model = ObserverParams.model(task) ?: rankModels(listed().map { it.id }).firstOrNull() ?: return settle(RunOutcome.NO_MODEL)
-        val effort = effortOf(task)
-        // A Routstr key's balance must cover the print before anything is spent; asked of the key's own node only.
-        if (routstr.isRoutstr(key) { listed() } && routstr.tooLow(key, listed().firstOrNull { it.id == model }, effort)) {
-            return settle(RunOutcome.INSUFFICIENT_BALANCE)
+            suspend fun listed() = listed ?: listModels(key).also { listed = it }
+            model = ObserverParams.model(task) ?: rankModels(listed().map { it.id }).firstOrNull() ?: return settle(RunOutcome.NO_MODEL)
+            effort = effortOf(task)
+            // A Routstr key's balance must cover the print before anything is spent; asked of the key's own node only.
+            if (routstr.isRoutstr(key) { listed() } && routstr.tooLow(key, listed().firstOrNull { it.id == model }, effort)) {
+                return settle(RunOutcome.INSUFFICIENT_BALANCE)
+            }
+            listedModel = listed?.firstOrNull { it.id == model }
         }
 
         val name = readerName(owner, ownerRelays)
@@ -704,33 +786,41 @@ class ObserverRunner(
             PrintOptions(
                 effort = effort,
                 context = editionContext(owner, occurrence, task, listOf(assistantSite to runnerRead, readerSite to readerRead)),
-                listed = listed?.firstOrNull { it.id == model },
+                listed = listedModel,
+                endUser = owner.takeIf { writer != null },
             )
         if (!accepting()) return report(owner, RunOutcome.STOPPING)
         // Right before spending: the owner's newest schedule, read again with a quorum, must still be this one.
         val again = nostr.schedule(owner)
         if (again == null || !again.quorum) return report(owner, RunOutcome.NO_QUORUM, "re-read")
         if (again.event.id != event.id) return report(owner, RunOutcome.SCHEDULE_CHANGED)
-        // The claim, before anything is spent: only the caller that inserts the row runs the occurrence.
-        val claimed =
-            try {
-                runs.claim(TASK, owner, occurrence, event.id)
+        // A fallback slot before the claim: a full endpoint writes no row, so a later wake can still print the morning.
+        val slots = fallbackSlots?.takeIf { writer != null }
+        if (slots != null && !slots.tryAcquire()) return report(owner, RunOutcome.FALLBACK_BUSY)
+        try {
+            // The claim, before anything is spent: only the caller that inserts the row runs the occurrence.
+            val claimed =
+                try {
+                    runs.claim(TASK, owner, occurrence, event.id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Not written down, so not started: printing now could pay for this morning twice.
+                    return report(owner, RunOutcome.RECORDS_UNAVAILABLE, e.javaClass.simpleName)
+                }
+            // Another replica (or an earlier wake) holds the row: it runs it, or ran it.
+            if (!claimed) return report(owner, RunOutcome.ATTEMPTED, "claimed")
+            return try {
+                printClaimed(pair, occurrence, zone, key, model, name, options, assistantSite, writer != null, ::settle)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Not written down, so not started: printing now could pay for this morning twice.
-                return report(owner, RunOutcome.RECORDS_UNAVAILABLE, e.javaClass.simpleName)
+                // It may have spent: ended, never run again on its own.
+                endRun(owner, occurrence, RunOutcome.ERROR)
+                throw e
             }
-        // Another replica (or an earlier wake) holds the row: it runs it, or ran it.
-        if (!claimed) return report(owner, RunOutcome.ATTEMPTED, "claimed")
-        return try {
-            printClaimed(pair, occurrence, zone, key, model, name, options, assistantSite, ::settle)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // It may have spent: ended, never run again on its own.
-            endRun(owner, occurrence, RunOutcome.ERROR)
-            throw e
+        } finally {
+            slots?.release()
         }
     }
 
@@ -744,6 +834,8 @@ class ObserverRunner(
         name: String,
         options: PrintOptions,
         assistantSite: AssistantSiteIO,
+        /** Printed with the [FallbackWriter]: a failure before its first answer is tried again later. */
+        fallback: Boolean,
         settle: (RunOutcome, String?) -> RunOutcome,
     ): RunOutcome {
         val owner = pair.owner
@@ -756,9 +848,9 @@ class ObserverRunner(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WriterException) {
-                return writerFailed(e, answered = false, owner, occurrence, settle)
+                return writerFailed(e, answered = false, fallback, owner, occurrence, settle)
             } catch (e: AfterAnswerException) {
-                return writerFailed(e.writer, answered = true, owner, occurrence, settle)
+                return writerFailed(e.writer, answered = true, fallback, owner, occurrence, settle)
             }
         return when (result) {
             is PrintResult.NotReady -> {
@@ -789,7 +881,7 @@ class ObserverRunner(
                 val outcome = publish(pair, papers, assistantSite)
                 if (!kept && outcome != RunOutcome.PRINTED) Log.w(TAG) { "owner=$owner a paid paper was neither kept nor published" }
                 endRun(owner, occurrence, outcome)
-                settle(outcome, null)
+                settle(outcome, "fallback".takeIf { fallback })
             }
         }
     }
@@ -802,6 +894,7 @@ class ObserverRunner(
     private suspend fun writerFailed(
         e: WriterException,
         answered: Boolean,
+        fallback: Boolean,
         owner: HexKey,
         occurrence: Long,
         settle: (RunOutcome, String?) -> RunOutcome,
@@ -811,6 +904,12 @@ class ObserverRunner(
         if (e.failure == WriterFailure.UPSTREAM_DOWN && !answered) {
             forgetRun(owner, occurrence)
             return settle(RunOutcome.UPSTREAM_UNAVAILABLE, detail)
+        }
+        // Brainstorm's own endpoint, down or full before it answered: nothing was written, so the
+        // morning is tried again until its occurrence ends. After an answer it may have been billed: ended.
+        if (fallback && !answered) {
+            forgetRun(owner, occurrence)
+            return settle(RunOutcome.FALLBACK_UNAVAILABLE, detail)
         }
         val outcome =
             when {
@@ -1159,6 +1258,9 @@ class ObserverRunner(
                 RunOutcome.UNREACHABLE_ONION,
                 RunOutcome.NO_MODEL,
                 RunOutcome.INSUFFICIENT_BALANCE,
+                // A key added while the fallback waited, or after it printed: decided again at once.
+                RunOutcome.FALLBACK_USED,
+                RunOutcome.FALLBACK_UNAVAILABLE,
             )
 
         /** The `/models` listing before a print; a SIGTERM's grace waits for it. */
@@ -1168,6 +1270,15 @@ class ObserverRunner(
         const val PAGE_READ_TIMEOUT_MS = 20_000L
 
         const val FIXABLE_RETRY_SECONDS = 3_600L
+
+        /** How soon a morning the [FallbackWriter]'s endpoint failed before answering is tried again. */
+        const val FALLBACK_RETRY_SECONDS = 900L
+
+        /**
+         * The fallback prints for an owner only when their newest run is at least this old: one
+         * edition a day, with room for a schedule moved a few hours earlier.
+         */
+        const val FALLBACK_GAP_SECONDS = 20 * 3_600L
 
         /**
          * A print's whole budget. Amethyst's scheduled run has 9 min 30 s (its FrontPageWorker's
