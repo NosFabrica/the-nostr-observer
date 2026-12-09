@@ -1,7 +1,8 @@
 # The Observer in Brainstorm: questions from a reader's journey
 
-*Questions for review, 7 December 2026. No code changes. Where a question touches something
-[`PLAN.md`](PLAN.md) lists as settled, it says so.*
+*Questions for review, 7 December 2026; updated 9 December with one request, a name of the
+reader's own (1d). No code changes. Where a question touches something [`PLAN.md`](PLAN.md) lists
+as settled, it says so.*
 
 ## Why this note
 
@@ -21,16 +22,19 @@ The design and the reader's experience are Brainstorm's to settle and are shown 
 |---|---|---|
 | 1 | Answers three questions: where they are, their teams, what they love reading about. A small front page fills in as they answer. | New settings (section 1) |
 | 2 | Chooses who prints: their Assistant every morning, or their own AI app (Claude, or another that supports MCP), which needs no AI key. | MCP tools (section 3) |
-| 3 | The paper arrives each morning with their weather, fixtures and a band per topic. | The page and its checks (section 2) |
-| 4 | Reads it in Brainstorm, in the app's own light or dark: days across the top, every setting in one panel. | Nothing new: it uses today's params |
+| 3 | May give the paper a name of their own. It is the last question and optional: left empty, the paper keeps the default. | A reader-set name (1d) |
+| 4 | The paper arrives each morning under that name, with their weather, fixtures and a band per topic. | The page and its checks (section 2) |
+| 5 | Reads it in Brainstorm, in the app's own light or dark: days across the top, every setting in one panel. | Nothing new: it uses today's params (the panel's Name field waits on 1d) |
 
 | | |
 |---|---|
 | <img src="brainstorm-reader-journey/1-where.jpg" width="440" alt="Step 1: Where are you?"> | <img src="brainstorm-reader-journey/3-who-prints.jpg" width="440" alt="Step 2: Who prints it?"> |
-| <img src="brainstorm-reader-journey/4-reader.jpg" width="440" alt="Steps 3 and 4: the paper in Brainstorm, light"> | <img src="brainstorm-reader-journey/4-reader-dark.jpg" width="440" alt="Step 4: the same paper, dark"> |
+| <img src="brainstorm-reader-journey/3b-name.jpg" width="440" alt="Step 3: What is your paper called?"> | <img src="brainstorm-reader-journey/4-reader.jpg" width="440" alt="Steps 4 and 5: the paper in Brainstorm under the reader's name, light"> |
+| <img src="brainstorm-reader-journey/4-reader-dark.jpg" width="440" alt="Step 5: the same paper, dark"> | |
 
 The stills are from a throwaway prototype in Brainstorm-UI. The paper in the frame is the fork's
-saved sample from September, not a page the engine printed.
+saved sample from September, not a page the engine printed; from step 3 on it is shown under the
+name the example reader typed.
 
 ## 1. New settings on the schedule
 
@@ -54,16 +58,31 @@ Proposed settings, all on the private side, all optional, each absent by default
   and does not read it. Amethyst's later plan makes the weather a desk handed to the writer, for
   papers that stay private only. Is the same desk planned for the engine here, and does "private
   only" hold for a paper the Assistant prints?
-- **1d.** Masthead and motto. The paper already has both: the writer is given them, keeps them, and
-  may change one by announcing it (`<!-- masthead: … -->`), which the next edition inherits. In the
-  journey the reader chooses them (the stills show "News and Other Stuff" and "The observer for
-  your network."). Could a reader set them, so the brief treats them as given and the writer does
-  not rename a paper its reader named? *The product stays The Observer, as settled; this is only
-  the title on one reader's own paper, as "The Nostr Observer" is the house one.*
+- **1d.** A name of the reader's own. *A request, from the Brainstorm team's review of the
+  journey: a reader can name their paper if they want to, and gets the default if they do not.*
+  The paper already has a masthead: the writer is given it, keeps it, and may change it by
+  announcing one (`<!-- masthead: … -->`), which the next edition inherits. What is missing is a
+  way for the reader to say it. Proposed:
+  - One more optional setting, `masthead`: one short line, cut at 60 characters as `announcedIn`
+    already cuts an announced one.
+  - **Set:** the brief gives it as the reader's choice. The writer prints it, does not announce
+    another, and the page carries it from the next edition on.
+  - **Absent:** exactly as today. The standing name, "The Nostr Observer" by default, and a writer
+    free to rename it when the day warrants.
+  - As in 1b, could it ride as a plain tag? A printer that has not learned it would print under
+    the standing name instead of refusing the schedule.
+  - One thing we noticed while reading: `JsoupPaperBoundary.headline` and `latestSection` leave
+    out a heading only when it equals the house `MASTHEAD`, so, as far as we can see, a paper
+    under any other name can have that name read as its lead headline.
+
+  The stills' default, "News and Other Stuff", is the fork's and only an example: the default
+  stays whatever this repo sets. The motto could take the same route; the journey does not ask the
+  reader for one. *The product stays The Observer, as settled; this is only the title on one
+  reader's own paper, as "The Nostr Observer" is the house one.*
 
 ## 2. What the page and its checks allow
 
-Step 3's still is the page we would like to reach. Checked against `JsoupPaperBoundary` and
+The reader still is the page we would like to reach. Checked against `JsoupPaperBoundary` and
 `PAPER_CSP` as of `c06aab0`:
 
 | Part of the design | How it is made | Today |
@@ -99,7 +118,8 @@ they use: they add Brainstorm's MCP once to Claude, or to another app that suppo
 morning that app reads the day's digest and the reader's settings, writes the page, and hands it
 back to be checked and kept. The model work runs on that app's own plan, so this printer
 needs no AI key. The other printers are unchanged: the paper is written with the reader's AI key
-(NIP-FA), on whichever model the schedule names.
+(NIP-FA), on whichever model the schedule names, or by the service's fallback writer for a reader
+with no model yet.
 
 It needs five tools: is the trust network ready, read the settings, change the settings, get the
 day's digest, and hand in a page (which runs the same page checks and refuses what fails).
@@ -115,6 +135,6 @@ day's digest, and hand in a page (which runs the same page checks and refuses wh
 
 ## For information
 
-Step 4 will be built in Brainstorm first, with the params that exist (who prints, when,
-publishing, `place`). Nothing in it writes a new param or changes the page. Steps 1 to 3 wait for
-the answers above.
+Step 5 will be built in Brainstorm first, with the params that exist (who prints, when,
+publishing, `place`). Nothing in it writes a new param or changes the page. Steps 1 to 4, and the
+panel's Name field, wait for the answers above.
