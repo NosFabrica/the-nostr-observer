@@ -4,8 +4,9 @@
 reader's own (1d), and with what Brainstorm has built since: its setup questions save three
 settings as plain tags, Brainstorm's own print now reads them (section 1), and Brainstorm shows a
 paper in a look of its own inside its own frame, with a section bar and a portrait beside a
-quotation (section 2). No code changes here. Where a question touches something
-[`PLAN.md`](PLAN.md) lists as settled, it says so.*
+quotation (section 2). Section 4, on printing now through the Assistant, was added the same day.
+No code changes here. Where a question touches something [`PLAN.md`](PLAN.md) lists as settled,
+it says so.*
 
 ## Why this note
 
@@ -277,6 +278,52 @@ day's digest, and hand in a page (which runs the same page checks and refuses wh
 - **3c.** Whose Observer site does an app-written paper appear on: the Assistant's, as above, or
   held for the reader to publish from their own app?
 
+## 4. Printing now, with the app closed
+
+A reader can print a paper themselves in Brainstorm, in the page, with their own AI key. On a
+phone that print only moves while the app is on screen: the phone suspends an app seconds after it
+is left, and the model's answer stops arriving. Brainstorm now picks such a print up when the
+reader comes back
+([Brainstorm-UI#448](https://github.com/NosFabrica/Brainstorm-UI/pull/448)), but it cannot finish
+one with the app closed. The Assistant can: it already prints the morning paper that way.
+
+So the question is whether a reader could ask their Assistant to print now. As far as we could
+read here and in assistant-runner, nothing lets them: the service prints only when the schedule
+says an occurrence is due, and a wake for one that isn't ends `NOT_DUE`. Brainstorm has built
+nothing for this and will not work around it without an answer.
+
+- **4a.** Is assistant-runner running and waking this service today, on staging or in production,
+  and with what `POLL_SECONDS`? Brainstorm already offers "My Brainstorm Assistant" as a printer,
+  and should only do so where a paper will come of it.
+- **4b.** Would you accept a print asked for by the owner, and in which shape: (i) the client
+  moving `cron` to the next minute and putting it back afterwards; (ii) a wake by hand behind an
+  authenticated endpoint, as a `v2` of the wake's contract; (iii) something in the event itself,
+  such as a run-requested tag or a run-once form? *(iii) touches a settled point: the schedule's
+  shape.*
+- **4c.** A print asked for on a day that already has an edition ends `ALREADY_PRINTED`. Should
+  one asked for by hand be exempt? If so, does it replace the day's edition on the Assistant's
+  site, and how would it be keyed in `observer.runs`?
+- **4d.** Can the service tell the owner what became of a run: accepted, started, ended, and the
+  outcome? Today outcomes are in the logs and in `observer.runs`, and the only thing a client can
+  see is a new edition on the site. An authenticated read, or a small event signed by the
+  Assistant, would either serve.
+- **4e.** Does the index relay hold kind 34817? If it does not, how soon is a changed schedule
+  seen, and what is the expected time from a change to a wake?
+- **4f.** If a client changes the schedule again once a print has claimed its occurrence, does
+  that print still finish and publish? From the README the schedule is read once more right before
+  the claim (`SCHEDULE_CHANGED`) and not after; please confirm.
+- **4g.** A paper printed this way would leave out the reader's name, topics and teams until the
+  service reads the three tags: that is section 1's question, repeated here only because it
+  decides whether an on-demand paper matches the one a reader prints in the page.
+- **4h.** For a reader on the fallback writer, would a print asked for by hand count against the
+  one edition in 20 hours? Should it be refused for them?
+- **4i.** What limit should guard prints asked for by hand? Each new occurrence is a new row and
+  may spend the reader's money, and a run that reached the model is never run again.
+- **4j.** How long do prints take in practice with readers' own keys, and is the 438 s cut-off
+  staying? Brainstorm would need to tell a reader how long to expect.
+- **4k.** An Observer site with one `p` and no `client` tag appeared on the production relay on
+  9 December. If the service did not publish it, do you know what did?
+
 ## Where Brainstorm stands
 
 As of 9 December, on Brainstorm's staging branch:
@@ -293,6 +340,9 @@ As of 9 December, on Brainstorm's staging branch:
   masthead, and topics and teams as searches through the reader's own lens.
 - **The morning paper is unchanged.** Printed by the Assistant or by the reader's devices, it does
   not read the tags, and Brainstorm tells the reader so.
+- **A print the phone cuts off is picked up**
+  ([Brainstorm-UI#448](https://github.com/NosFabrica/Brainstorm-UI/pull/448)) when the reader is
+  back, from what it had read and planned. It still needs the app on screen (section 4).
 - **Brainstorm shows a paper in a look of its own**
   ([Brainstorm-UI#443](https://github.com/NosFabrica/Brainstorm-UI/pull/443),
   [Brainstorm-UI#444](https://github.com/NosFabrica/Brainstorm-UI/pull/444)): its own type and
@@ -300,5 +350,5 @@ As of 9 December, on Brainstorm's staging branch:
   beside a quotation, on the copy in its frame only. The edition is unchanged.
 
 Still waiting on the answers above: the other printers reading the three tags (section 1),
-`pages-off`, whether the paper itself should change (section 2), and a reader's own AI app
-(section 3).
+`pages-off`, whether the paper itself should change (section 2), a reader's own AI app
+(section 3), and printing now through the Assistant (section 4).
