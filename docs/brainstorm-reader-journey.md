@@ -2,8 +2,9 @@
 
 *Questions for review, 7 December 2026. Updated 9 December with one request, a name of the
 reader's own (1d), and with what Brainstorm has built since: its setup questions save three
-settings as plain tags, and Brainstorm's own print now reads them (section 1). No code changes
-here. Where a question touches something [`PLAN.md`](PLAN.md) lists as settled, it says so.*
+settings as plain tags, Brainstorm's own print now reads them (section 1), and Brainstorm shows a
+paper in a look of its own inside its own frame (section 2). No code changes here. Where a
+question touches something [`PLAN.md`](PLAN.md) lists as settled, it says so.*
 
 ## Why this note
 
@@ -25,7 +26,7 @@ The design and the reader's experience are Brainstorm's to settle and are shown 
 | 2 | Chooses who prints, and when: their Assistant every morning, or their own AI app (Claude, or another that supports MCP), which needs no AI key. | Built with today's printers: the Assistant, the reader's devices, or only when they press Print. | Their own AI app (section 3) |
 | 3 | May give the paper a name of their own. It is the last question and optional: left empty, the paper keeps the default. | Built. The name is saved as a plain tag, and a paper the reader prints in Brainstorm carries it. | The other printers reading the name (1d) |
 | 4 | The paper arrives each morning under that name, with their weather, fixtures and a band per topic. | Partly. A paper the reader prints in Brainstorm carries the name, a "Your topics" band and a "Your teams" box. The morning paper prints as before, and no paper has weather or fixtures. | The settings above in the morning printers, and the page and its checks (section 2) |
-| 5 | Reads it in Brainstorm: days across the top, every setting in one panel. | Built. The paper stays light inside the app's dark. | Nothing new, unless 2d is accepted |
+| 5 | Reads it in Brainstorm: days across the top, every setting in one panel. | Built. Brainstorm shows its own copy of the paper in its own type and colours, light or dark with the app. The edition is unchanged. | Nothing new. Section 2 asks whether any of that look should be shared |
 
 **As built** (Brainstorm-UI, 9 December; example answers):
 
@@ -41,6 +42,16 @@ them says the same.
 **Printed in Brainstorm** (9 December, with the example name above; not saved or published):
 
 <img src="brainstorm-reader-journey/printed-masthead.jpg" width="880" alt="The top of a paper printed in Brainstorm under a reader's own name, The Lisbon Morning">
+
+**As shown in Brainstorm** (9 December; the same edition as above, light and dark, in the app's
+own frame only):
+
+| | |
+|---|---|
+| <img src="brainstorm-reader-journey/shown-light.jpg" width="440" alt="The same edition as Brainstorm shows it: a heavy serif nameplate set flush left, mono labels, light"> | <img src="brainstorm-reader-journey/shown-dark.jpg" width="440" alt="The same edition as Brainstorm shows it in its dark theme"> |
+
+The still above these two is that edition in the house look, which is how a paper is saved and
+published. Brainstorm does not change it.
 
 **Proposed** (the earlier throwaway prototype):
 
@@ -178,9 +189,30 @@ The proposed reader still is the page we would like to reach. Checked against
 | "3h ago" times, a "no new posts since" line, a light and dark switch | one fixed script | **refused**: no `<script>`; `default-src 'none'` |
 | Dark palette | a second set of tokens | **settled as always light** |
 
-- **2a.** Fonts. Is there an acceptable way for the page to carry a fixed set of faces, or should
-  the app showing the paper supply them for its own copy only, with published copies falling back
-  to the house stack?
+**What Brainstorm does in its own frame, as of 9 December**
+([Brainstorm-UI#443](https://github.com/NosFabrica/Brainstorm-UI/pull/443), on staging, not yet in
+production). Nothing in the table changes: all of it is done to the copy Brainstorm's frame shows,
+after the page has passed its checks, and none of it is in the edition.
+
+- **The edition is untouched.** What is validated, saved, downloaded and published is the page
+  as before, light, in the house look. The brief and the house stylesheet the writer is shown are
+  not edited. A shown copy that loses Brainstorm's block is that edition again.
+- **A second stylesheet, set after the house one.** It changes type, the nameplate, colours and
+  the boxes, and leaves layout to the house stylesheet. The app writes it, never the writer.
+- **Fonts are carried inside that copy** as `data:` files, so nothing is fetched and no server
+  learns who is reading. The frame's policy is `PAPER_CSP` plus `font-src data:` and admits no
+  address. The page check is unchanged and still refuses `@font-face` in what the writer sends.
+- **Dark is a second set of tokens** keyed on an attribute on the root, which the app sets from
+  its own theme. `prefers-color-scheme` is not used, for the reason the house stylesheet gives.
+- **No script, and no author pictures.** The frame stays a sandbox without scripts, so the
+  section bar, the "3h ago" times and the switch are not there.
+
+That answers 2a and 2d for Brainstorm's own copy. What is left of each is whether the paper
+itself should change.
+
+- **2a.** Fonts. Brainstorm now supplies them for its own copy only, and published copies keep
+  the house stack. Is that the intended split, or is there an acceptable way for the page itself
+  to carry a fixed set of faces, so a paper is set in the same type wherever it is read?
 - **2b.** Author pictures. Could profile pictures of quoted authors join the art shortlist, or are
   they left out on purpose?
 - **2c.** Script. We assume no: the three behaviours above would live in the app around the frame,
@@ -188,10 +220,15 @@ The proposed reader still is the page we would like to reach. Checked against
 - **2d.** Light and dark. *This touches a settled point.* The house stylesheet's comment gives the
   reason the dark blocks were removed: inside the reader's frame, `prefers-color-scheme` would
   follow the OS rather than the app. Brainstorm has its own light and dark, and a light page inside
-  a dark app is the one place the journey looks unfinished. Would a second set of tokens keyed on a
-  class on the root element be acceptable, set only by the app showing the paper (`class` is
-  already an allowed attribute), with published copies carrying no such class and staying
-  newsprint? If not, Brainstorm keeps the paper light and frames it, as it does today.
+  a dark app was the one place the journey looked unfinished. Brainstorm now darkens its own copy
+  as described above, and the paper itself stays light: the edition carries no dark tokens and no
+  theme attribute. We read "always light" as settled for the paper and not for an app's own copy
+  of it; say if it was meant to bind both. If it was not, should the dark tokens live in the house
+  stylesheet, keyed on a root attribute only the showing app sets, so every app darkens a paper
+  the same way? Or should they stay each app's own?
+- **2e.** One look or several. The same edition now looks different in Brainstorm than on the
+  reader's Observer site and in Amethyst. Is a look of an app's own acceptable to the team, or
+  should a paper look the same wherever it is read?
 
 ## 3. A reader's own AI app as a printer
 
@@ -235,6 +272,10 @@ As of 9 December, on Brainstorm's staging branch:
   masthead, and topics and teams as searches through the reader's own lens.
 - **The morning paper is unchanged.** Printed by the Assistant or by the reader's devices, it does
   not read the tags, and Brainstorm tells the reader so.
+- **Brainstorm shows a paper in a look of its own**
+  ([Brainstorm-UI#443](https://github.com/NosFabrica/Brainstorm-UI/pull/443)): its own type and
+  colours, light or dark with the app, on the copy in its frame only. The edition is unchanged.
 
 Still waiting on the answers above: the other printers reading the three tags (section 1),
-`pages-off`, the page (section 2), and a reader's own AI app (section 3).
+`pages-off`, whether the paper itself should change (section 2), and a reader's own AI app
+(section 3).
