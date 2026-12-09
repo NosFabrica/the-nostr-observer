@@ -1,9 +1,9 @@
 # The Observer in Brainstorm: questions from a reader's journey
 
 *Questions for review, 7 December 2026. Updated 9 December with one request, a name of the
-reader's own (1d), and with what Brainstorm has built since: its setup questions now save three
-settings as plain tags (section 1). No code changes here. Where a question touches something
-[`PLAN.md`](PLAN.md) lists as settled, it says so.*
+reader's own (1d), and with what Brainstorm has built since: its setup questions save three
+settings as plain tags, and Brainstorm's own print now reads them (section 1). No code changes
+here. Where a question touches something [`PLAN.md`](PLAN.md) lists as settled, it says so.*
 
 ## Why this note
 
@@ -21,10 +21,10 @@ The design and the reader's experience are Brainstorm's to settle and are shown 
 
 | Step | What the reader does | In Brainstorm today | Still needs |
 |---|---|---|---|
-| 1 | Answers three questions: where they are, their teams, what they love reading about. A small sketch of a front page fills in as they answer. | Built. `place` is the existing param; teams and topics are saved as plain tags. | A printer that reads teams and topics (section 1) |
+| 1 | Answers three questions: where they are, their teams, what they love reading about. A small sketch of a front page fills in as they answer. | Built. `place` is the existing param; teams and topics are saved as plain tags, and a paper the reader prints in Brainstorm uses them. | The other printers reading teams and topics (section 1) |
 | 2 | Chooses who prints, and when: their Assistant every morning, or their own AI app (Claude, or another that supports MCP), which needs no AI key. | Built with today's printers: the Assistant, the reader's devices, or only when they press Print. | Their own AI app (section 3) |
-| 3 | May give the paper a name of their own. It is the last question and optional: left empty, the paper keeps the default. | Built. The name is saved as a plain tag. | A printer that reads the name (1d) |
-| 4 | The paper arrives each morning under that name, with their weather, fixtures and a band per topic. | Not built: the paper prints as it does today. | The settings above, and the page and its checks (section 2) |
+| 3 | May give the paper a name of their own. It is the last question and optional: left empty, the paper keeps the default. | Built. The name is saved as a plain tag, and a paper the reader prints in Brainstorm carries it. | The other printers reading the name (1d) |
+| 4 | The paper arrives each morning under that name, with their weather, fixtures and a band per topic. | Partly. A paper the reader prints in Brainstorm carries the name, a "Your topics" band and a "Your teams" box. The morning paper prints as before, and no paper has weather or fixtures. | The settings above in the morning printers, and the page and its checks (section 2) |
 | 5 | Reads it in Brainstorm: days across the top, every setting in one panel. | Built. The paper stays light inside the app's dark. | Nothing new, unless 2d is accepted |
 
 **As built** (Brainstorm-UI, 9 December; example answers):
@@ -34,8 +34,13 @@ The design and the reader's experience are Brainstorm's to settle and are shown 
 | <img src="brainstorm-reader-journey/built-1-questions.jpg" width="440" alt="Step 1 as built: the third question, with a place, two teams and three topics answered"> | <img src="brainstorm-reader-journey/built-2-who-prints.jpg" width="440" alt="Step 2 as built: the Assistant, the reader's devices, or only when they ask, with the notice that the Assistant's Observer is public"> |
 | <img src="brainstorm-reader-journey/built-3-name.jpg" width="440" alt="Step 3 as built: What is your paper called?"> | |
 
-Each of these questions tells the reader that no printer uses the answer yet, and the sketch
-beside them says it is only a sketch.
+Each of these questions tells the reader that papers printed in Brainstorm use the answer, that
+their Assistant and Amethyst do not yet, and that a published paper shows it. The sketch beside
+them says the same.
+
+**Printed in Brainstorm** (9 December, with the example name above; not saved or published):
+
+<img src="brainstorm-reader-journey/printed-masthead.jpg" width="880" alt="The top of a paper printed in Brainstorm under a reader's own name, The Lisbon Morning">
 
 **Proposed** (the earlier throwaway prototype):
 
@@ -57,9 +62,9 @@ production.
 
 | Tag | Shape | Limits | Meant for | Read today by |
 |---|---|---|---|---|
-| `teams` | `["teams", "<name>", …]` | up to 5, each one line cut at 40 characters | the writer: a fixtures and results box | no printer |
-| `topics` | `["topics", "<phrase>", …]` | up to 5, each one line cut at 40 characters | the writer: a "Your topics" band | no printer |
-| `masthead` | `["masthead", "<name>"]` | one line, cut at 60 characters | the writer: the paper's name (1d) | no printer |
+| `teams` | `["teams", "<name>", …]` | up to 5, each one line cut at 40 characters | the writer: a "Your teams" box (1e) | Brainstorm's own print |
+| `topics` | `["topics", "<phrase>", …]` | up to 5, each one line cut at 40 characters | the writer: a "Your topics" band | Brainstorm's own print |
+| `masthead` | `["masthead", "<name>"]` | one line, cut at 60 characters | the writer: the paper's name (1d) | Brainstorm's own print |
 
 - All three are on the private side, absent by default, and removed when the reader empties them.
   Text is cleaned as `clean()` cleans it here.
@@ -77,6 +82,39 @@ What we checked before writing them, as far as we can see:
 - Quartz's and Amethyst's edits of a schedule keep the private tags they do not know.
 - Saving them makes a new version of the schedule, as any edit does, so a run that is under way
   when the reader saves ends as `SCHEDULE_CHANGED`.
+
+**What reads them today.** One printer: Brainstorm's own print, which runs in the reader's
+browser with their AI key when they press Print
+([Brainstorm-UI#442](https://github.com/NosFabrica/Brainstorm-UI/pull/442), on staging, not yet
+in production). The service here and Amethyst are unchanged and do not read the tags.
+
+- **Where it reads them.** From the schedule the reader has unlocked in that session. With the
+  schedule locked, or none of the three set, the print is exactly as before: the same requests to
+  the relay and the same message to the writer.
+- **The brief is not edited.** Brainstorm keeps its copy of the brief identical to Amethyst's, and
+  a test pins it. Everything below is in the edition's header, above the corpus, and in the corpus.
+- **`masthead`.** The header's `Masthead:` line carries the reader's name in place of the standing
+  one, with one more line: the reader named this paper, print that name, and do not announce
+  another. Absent, it is as today.
+- **`topics` and `teams`.** Each is one more ranked search through the reader's own lens over the
+  same 24 hours, with its words added. A post is kept only when the words are one of its hashtags,
+  in an article's title or summary, or in its opening lines. Copies are dropped, and at most eight
+  posts are kept for each. They join the corpus under a heading of their own, so the page check
+  accepts a quote from them as it does from any other post.
+- **What the writer is asked.** A band headed "Your topics" and a box headed "Your teams", with an
+  item for each one that has posts. The ones with none are named and left out. The search matches
+  words and not meanings, so the writer is also told to leave out a post that only shares the name.
+- **No fixtures.** Brainstorm has no sports data. A team is read as a topic is: what the reader's
+  network posted about it. The writer is told never to give a fixture, a score, a result or a date
+  that is not in a post.
+- **A search the relay did not answer** is counted with the desks that did not answer. It is never
+  written up as a quiet day, and it never stops a print.
+
+One print has been run this way, with example settings (a name, four topics, three teams), and
+was not saved or published. It printed in one round with 72 quotes checked. The name was the
+masthead, and the band and the box ran. A team with no posts was left out, and so was a team whose
+only post used the same word for something else. One print with one model shows the route can
+work; it does not show how reliably it does.
 
 The questions:
 
@@ -107,13 +145,23 @@ The questions:
     another, and the page carries it from the next edition on.
   - **Absent:** exactly as today. The standing name, "The Nostr Observer" by default, and a writer
     free to rename it when the day warrants.
+  - **In Brainstorm's own print** both already hold (above), from the header and not the brief.
   - One thing we noticed while reading: `JsoupPaperBoundary.headline` and `latestSection` leave
     out a heading only when it equals the house `MASTHEAD`, so, as far as we can see, a paper
-    under any other name can have that name read as its lead headline.
+    under any other name can have that name read as its lead headline. Brainstorm's print progress
+    had the same gap and now leaves out the reader's name as well as the house one.
 
   The motto could take the same route; the journey does not ask the reader for one. *The product
   stays The Observer, as settled; this is only the title on one reader's own paper, as "The Nostr
   Observer" is the house one.*
+
+- **1e.** Teams without fixtures. The fork's September sketch filled a fixtures box from an
+  outside sports service, which would send a reader's teams to a third party. Brainstorm reads a
+  team only from the reader's network. Should the other printers give `teams` the same meaning, or
+  is a sports source wanted here?
+- **1f.** Where the wording lives. Brainstorm put its instructions in the edition's header so the
+  shared brief stays the same in every printer. If the printers here come to read the tags, should
+  that wording move into the brief, so every printer asks the writer for the same band and box?
 
 ## 2. What the page and its checks allow
 
@@ -178,12 +226,15 @@ As of 9 December, on Brainstorm's staging branch:
 - **Step 5 is built** with the params that exist: who prints, when, publishing, `place`
   ([Brainstorm-UI#431](https://github.com/NosFabrica/Brainstorm-UI/issues/431)).
 - **Steps 1 to 3 are built** as six short questions for a reader with no schedule and no paper,
-  asked once on a device and skippable. Every answer is written in one edit of the schedule. The same name,
-  teams and topics can be changed later in the settings panel.
+  asked once on a device and skippable. Every answer is written in one edit of the schedule. The
+  same name, teams and topics can be changed later in the settings panel.
 - **Naming the Assistant** from those questions happens only after the reader says yes to a public
   Observer, as it does elsewhere in Brainstorm.
-- **Nothing here changes the page or what a printer does.** A reader's teams, topics and name are
-  kept and wait for a printer to read them.
+- **A paper printed in Brainstorm reads the three tags**
+  ([Brainstorm-UI#442](https://github.com/NosFabrica/Brainstorm-UI/pull/442)): the name as the
+  masthead, and topics and teams as searches through the reader's own lens.
+- **The morning paper is unchanged.** Printed by the Assistant or by the reader's devices, it does
+  not read the tags, and Brainstorm tells the reader so.
 
-Still waiting on the answers above: printers reading the three tags (section 1), `pages-off`, the
-page (section 2), and a reader's own AI app (section 3).
+Still waiting on the answers above: the other printers reading the three tags (section 1),
+`pages-off`, the page (section 2), and a reader's own AI app (section 3).
