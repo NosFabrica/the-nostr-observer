@@ -3,8 +3,9 @@
 *Questions for review, 7 December 2026. Updated 9 December with one request, a name of the
 reader's own (1d), and with what Brainstorm has built since: its setup questions save three
 settings as plain tags, Brainstorm's own print now reads them (section 1), and Brainstorm shows a
-paper in a look of its own inside its own frame (section 2). No code changes here. Where a
-question touches something [`PLAN.md`](PLAN.md) lists as settled, it says so.*
+paper in a look of its own inside its own frame, with a section bar and a portrait beside a
+quotation (section 2). No code changes here. Where a question touches something
+[`PLAN.md`](PLAN.md) lists as settled, it says so.*
 
 ## Why this note
 
@@ -26,7 +27,7 @@ The design and the reader's experience are Brainstorm's to settle and are shown 
 | 2 | Chooses who prints, and when: their Assistant every morning, or their own AI app (Claude, or another that supports MCP), which needs no AI key. | Built with today's printers: the Assistant, the reader's devices, or only when they press Print. | Their own AI app (section 3) |
 | 3 | May give the paper a name of their own. It is the last question and optional: left empty, the paper keeps the default. | Built. The name is saved as a plain tag, and a paper the reader prints in Brainstorm carries it. | The other printers reading the name (1d) |
 | 4 | The paper arrives each morning under that name, with their weather, fixtures and a band per topic. | Partly. A paper the reader prints in Brainstorm carries the name, a "Your topics" band and a "Your teams" box. The morning paper prints as before, and no paper has weather or fixtures. | The settings above in the morning printers, and the page and its checks (section 2) |
-| 5 | Reads it in Brainstorm: days across the top, every setting in one panel. | Built. Brainstorm shows its own copy of the paper in its own type and colours, light or dark with the app. The edition is unchanged. | Nothing new. Section 2 asks whether any of that look should be shared |
+| 5 | Reads it in Brainstorm: days across the top, every setting in one panel. | Built. Brainstorm shows its own copy of the paper in its own type and colours, light or dark with the app, with its sections in a row under the nameplate and a portrait beside a quotation. The edition is unchanged. | Nothing new. Section 2 asks whether any of that look should be shared |
 
 **As built** (Brainstorm-UI, 9 December; example answers):
 
@@ -48,10 +49,11 @@ own frame only):
 
 | | |
 |---|---|
-| <img src="brainstorm-reader-journey/shown-light.jpg" width="440" alt="The same edition as Brainstorm shows it: a heavy serif nameplate set flush left, mono labels, light"> | <img src="brainstorm-reader-journey/shown-dark.jpg" width="440" alt="The same edition as Brainstorm shows it in its dark theme"> |
+| <img src="brainstorm-reader-journey/shown-light.jpg" width="440" alt="The same edition as Brainstorm shows it: a heavy serif nameplate set flush left, mono labels, and a row of the paper's sections under the dateline, light"> | <img src="brainstorm-reader-journey/shown-dark.jpg" width="440" alt="The same edition as Brainstorm shows it in its dark theme, with the same row of sections"> |
 
 The still above these two is that edition in the house look, which is how a paper is saved and
-published. Brainstorm does not change it.
+published. Brainstorm does not change it. The portraits are not in these stills, because they
+would show real people's names and pictures.
 
 **Proposed** (the earlier throwaway prototype):
 
@@ -190,9 +192,10 @@ The proposed reader still is the page we would like to reach. Checked against
 | Dark palette | a second set of tokens | **settled as always light** |
 
 **What Brainstorm does in its own frame, as of 9 December**
-([Brainstorm-UI#443](https://github.com/NosFabrica/Brainstorm-UI/pull/443), on staging, not yet in
-production). Nothing in the table changes: all of it is done to the copy Brainstorm's frame shows,
-after the page has passed its checks, and none of it is in the edition.
+([Brainstorm-UI#443](https://github.com/NosFabrica/Brainstorm-UI/pull/443) and
+[Brainstorm-UI#444](https://github.com/NosFabrica/Brainstorm-UI/pull/444), merged to its staging
+branch, not yet in production). Nothing in the table changes: all of it is done to the copy
+Brainstorm's frame shows, after the page has passed its checks, and none of it is in the edition.
 
 - **The edition is untouched.** What is validated, saved, downloaded and published is the page
   as before, light, in the house look. The brief and the house stylesheet the writer is shown are
@@ -204,17 +207,35 @@ after the page has passed its checks, and none of it is in the edition.
   address. The page check is unchanged and still refuses `@font-face` in what the writer sends.
 - **Dark is a second set of tokens** keyed on an attribute on the root, which the app sets from
   its own theme. `prefers-color-scheme` is not used, for the reason the house stylesheet gives.
-- **No script, and no author pictures.** The frame stays a sandbox without scripts, so the
-  section bar, the "3h ago" times and the switch are not there.
+- **A section bar, set into the markup.** The app reads the page's own parts (the first
+  `.fold`, each `.box-head`, each `.band-head`, and the `.kicker` that opens a cell of a band
+  with no heading) and sets a `<nav>` of links under the nameplate, with an `id` on each part.
+  One thing we measured that bears on the table's "allowed" row: a frame filled through
+  `srcdoc` resolves a plain `#id` against the address of the app around it, so in Chromium the
+  link loaded the app into the frame. Brainstorm's links are `about:srcdoc#id`, which reach the
+  section in Chromium and in Safari (an iPhone simulator). A paper that carried its own `#`
+  links would need the same rewrite in any app that shows it through `srcdoc`.
+- **Author pictures, set into the markup.** A small portrait in the paragraph that quotes a
+  person, their name beneath: one to a story, one per person on the page, each a link to the
+  person. A citation names the note and not its author, so the app asks its relays for the cited
+  notes and then for their authors' profiles. It tries each picture itself first and gives the
+  frame only ones that load, since a frame with no script cannot take a broken one away.
+  Pictures are `https` only, asked for with no referrer, and go through Brainstorm's image proxy
+  where there is one. `img-src https:` already admits them, so the frame's policy is unchanged.
+- **Still no script.** The frame stays a sandbox without scripts, so the "3h ago" times, the
+  "no new posts since" line and the switch are not there.
 
-That answers 2a and 2d for Brainstorm's own copy. What is left of each is whether the paper
+That answers 2a, 2b and 2d for Brainstorm's own copy. What is left of each is whether the paper
 itself should change.
 
 - **2a.** Fonts. Brainstorm now supplies them for its own copy only, and published copies keep
   the house stack. Is that the intended split, or is there an acceptable way for the page itself
   to carry a fixed set of faces, so a paper is set in the same type wherever it is read?
-- **2b.** Author pictures. Could profile pictures of quoted authors join the art shortlist, or are
-  they left out on purpose?
+- **2b.** Author pictures. Brainstorm now adds them to its own copy only. Could profile pictures
+  of quoted authors join the art shortlist, so the paper itself carries them, or are they left
+  out on purpose? If on purpose, say if an app adding them to its own copy is a problem. And a
+  smaller one: the lookup above exists because a citation carries the note's id alone. Would a
+  citation that also named the author (an `nevent` can) be acceptable in the shared link form?
 - **2c.** Script. We assume no: the three behaviours above would live in the app around the frame,
   or be dropped. Say if that assumption is wrong.
 - **2d.** Light and dark. *This touches a settled point.* The house stylesheet's comment gives the
@@ -273,8 +294,10 @@ As of 9 December, on Brainstorm's staging branch:
 - **The morning paper is unchanged.** Printed by the Assistant or by the reader's devices, it does
   not read the tags, and Brainstorm tells the reader so.
 - **Brainstorm shows a paper in a look of its own**
-  ([Brainstorm-UI#443](https://github.com/NosFabrica/Brainstorm-UI/pull/443)): its own type and
-  colours, light or dark with the app, on the copy in its frame only. The edition is unchanged.
+  ([Brainstorm-UI#443](https://github.com/NosFabrica/Brainstorm-UI/pull/443),
+  [Brainstorm-UI#444](https://github.com/NosFabrica/Brainstorm-UI/pull/444)): its own type and
+  colours, light or dark with the app, its sections in a row under the nameplate and a portrait
+  beside a quotation, on the copy in its frame only. The edition is unchanged.
 
 Still waiting on the answers above: the other printers reading the three tags (section 1),
 `pages-off`, whether the paper itself should change (section 2), and a reader's own AI app
