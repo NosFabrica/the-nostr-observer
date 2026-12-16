@@ -16,8 +16,9 @@ import java.net.URI
  * NIP-FA list (kind 12000) nor their own holds one, and their schedule names no key. Everyone
  * else prints with their own key, as before; a key that fails is never replaced by this one.
  *
- * It is an OpenAI-compatible endpoint the deployment configures (GetSoundAI's `brainstorm-observer`
- * today), never a URL a reader gave, and Brainstorm pays for it. Such endpoints ask for the end
+ * It is an OpenAI-compatible endpoint the deployment configures (brainstorm_server's metered AI
+ * gateway, `/ai/v1`, in front of GetSoundAI's `brainstorm-observer`), never a URL a reader gave,
+ * and Brainstorm pays for it. The gateway's refusals are read by [GatewayRefusals]. Such endpoints ask for the end
  * user's id in OpenAI's `user` field: the owner's pubkey ([EndUserField]).
  *
  * [key] holds the secret: [toString] never shows it, and nothing logs it.
@@ -37,7 +38,7 @@ class FallbackWriter(
     override fun toString() = "FallbackWriter(host=$host, model=$model, maxOutputTokens=$maxOutputTokens, parallelism=$parallelism)"
 
     companion object {
-        /** GetSoundAI's cap on `max_tokens` (its rules, 2026-12). */
+        /** GetSoundAI's cap on `max_tokens` (its rules, 2026-12), which the gateway keeps too. */
         const val DEFAULT_MAX_OUTPUT_TOKENS = 32_000L
 
         /** GetSoundAI's staging key takes one call at a time. */

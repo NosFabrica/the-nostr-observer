@@ -193,6 +193,15 @@ enum class RunOutcome {
      */
     FALLBACK_UNAVAILABLE,
 
+    /**
+     * Brainstorm's AI gateway refused the [FallbackWriter]'s call with `X-Reason: ai-token-quota`:
+     * the owner's Policy has no AI tokens left in its window, or allows none. Before any answer
+     * nothing was spent: the claim is forgotten and the morning tried again when the gateway's
+     * `Retry-After` says (at least [ObserverRunner.FALLBACK_RETRY_SECONDS]; with none, at the next
+     * occurrence). After an answer the run is ended, like any other.
+     */
+    AI_QUOTA,
+
     /** The ranking isn't projected yet: nothing was spent (the claim is forgotten), the next wake tries again. */
     NOT_READY,
     WRITER_FAILED,
@@ -270,7 +279,10 @@ class PressPrinter(
         options: PrintOptions,
     ): PrintResult =
         cancellingCalls(http) { cancellable ->
-            val tracked = options.endUser?.let { withEndUser(cancellable, it) } ?: cancellable
+            // The fallback's calls go to Brainstorm's gateway: its first refusal ends the print's calls.
+            // An owner's own key never meets it, so its refusals stay none.
+            val refusals = GatewayRefusals()
+            val tracked = options.endUser?.let { withEndUser(cancellable, it, refusals) } ?: cancellable
             // The output limit is the listed model's; unlisted, the engine's defaults.
             val limits = options.listed?.takeIf { it.id == model } ?: AgentModel(model)
             var answered = 0
@@ -293,27 +305,38 @@ class PressPrinter(
                     links = BRAINSTORM_LINKS,
                 ).print(owner, readerName, context = options.context)
             } catch (e: WriterException) {
+                refusals.first?.let { throw GatewayRefusedException(it, e, answered = answered > 0) }
                 // A later call failed after an earlier one (the plan, the page) was answered and paid for: never "nothing spent".
                 throw if (answered > 0) AfterAnswerException(e) else e
             }
         }
 }
 
-/** [http] whose AI calls carry [user] as OpenAI's `user` field ([EndUserField], first of the client's interceptors). */
+/**
+ * [http] whose AI calls carry [user] as OpenAI's `user` field ([EndUserField]) and whose gateway
+ * refusals are noted in [refusals], which answers the print's later calls itself. Both go first
+ * among the client's interceptors, [refusals] ahead, so a call it answers is never built again.
+ */
 private fun withEndUser(
     http: IRoleBasedHttpClientBuilder,
     user: HexKey,
+    refusals: GatewayRefusals,
 ): IRoleBasedHttpClientBuilder =
     object : IRoleBasedHttpClientBuilder {
         override fun okHttpClientForMoney(url: String) =
             http
                 .okHttpClientForMoney(url)
                 .newBuilder()
-                .apply { interceptors().add(0, EndUserField(user)) }
-                .build()
+                .apply {
+                    interceptors().add(0, EndUserField(user))
+                    interceptors().add(0, refusals)
+                }.build()
 
         override fun okHttpClientForUploads(url: String) = http.okHttpClientForUploads(url)
     }
+
+/** How a print's end settles the occurrence: outcome, log detail, and the gateway's `Retry-After` for [RunOutcome.AI_QUOTA]. */
+private typealias Settle = (RunOutcome, String?, Long?) -> RunOutcome
 
 /** The writer failed on a later call of a print whose first call was answered (and paid for). */
 class AfterAnswerException(
@@ -679,10 +702,13 @@ class ObserverRunner(
         fun settle(
             outcome: RunOutcome,
             detail: String? = null,
+            /** The gateway's `Retry-After` for [RunOutcome.AI_QUOTA]; none waits for the next occurrence. */
+            retryAfter: Long? = null,
         ): RunOutcome {
             val until =
                 when {
                     outcome == RunOutcome.FALLBACK_UNAVAILABLE -> minOf(at + FALLBACK_RETRY_SECONDS, nextDue)
+                    outcome == RunOutcome.AI_QUOTA -> retryAfter?.let { minOf(at + maxOf(it, FALLBACK_RETRY_SECONDS), nextDue) } ?: nextDue
                     outcome in FIXABLE -> minOf(at + FIXABLE_RETRY_SECONDS, nextDue)
                     else -> nextDue
                 }
@@ -836,7 +862,7 @@ class ObserverRunner(
         assistantSite: AssistantSiteIO,
         /** Printed with the [FallbackWriter]: a failure before its first answer is tried again later. */
         fallback: Boolean,
-        settle: (RunOutcome, String?) -> RunOutcome,
+        settle: Settle,
     ): RunOutcome {
         val owner = pair.owner
         val result =
@@ -844,13 +870,15 @@ class ObserverRunner(
                 withTimeout(printTimeoutMs) { printer.print(key, model, owner, name, options) }
             } catch (e: TimeoutCancellationException) {
                 endRun(owner, occurrence, RunOutcome.TIMED_OUT)
-                return settle(RunOutcome.TIMED_OUT, null)
+                return settle(RunOutcome.TIMED_OUT, null, null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: WriterException) {
                 return writerFailed(e, answered = false, fallback, owner, occurrence, settle)
             } catch (e: AfterAnswerException) {
                 return writerFailed(e.writer, answered = true, fallback, owner, occurrence, settle)
+            } catch (e: GatewayRefusedException) {
+                return gatewayRefused(e, fallback, owner, occurrence, settle)
             }
         return when (result) {
             is PrintResult.NotReady -> {
@@ -860,7 +888,7 @@ class ObserverRunner(
 
             is PrintResult.Refused -> {
                 endRun(owner, occurrence, RunOutcome.PAGE_REFUSED)
-                settle(RunOutcome.PAGE_REFUSED, "${result.violations.size} problems")
+                settle(RunOutcome.PAGE_REFUSED, "${result.violations.size} problems", null)
             }
 
             is PrintResult.Printed -> {
@@ -881,7 +909,7 @@ class ObserverRunner(
                 val outcome = publish(pair, papers, assistantSite)
                 if (!kept && outcome != RunOutcome.PRINTED) Log.w(TAG) { "owner=$owner a paid paper was neither kept nor published" }
                 endRun(owner, occurrence, outcome)
-                settle(outcome, "fallback".takeIf { fallback })
+                settle(outcome, "fallback".takeIf { fallback }, null)
             }
         }
     }
@@ -897,19 +925,19 @@ class ObserverRunner(
         fallback: Boolean,
         owner: HexKey,
         occurrence: Long,
-        settle: (RunOutcome, String?) -> RunOutcome,
+        settle: Settle,
     ): RunOutcome {
         // The failure's name and status only: what the provider said may echo the request.
         val detail = listOfNotNull(e.failure.name, e.status?.toString(), "after an answer".takeIf { answered }).joinToString(" ")
         if (e.failure == WriterFailure.UPSTREAM_DOWN && !answered) {
             forgetRun(owner, occurrence)
-            return settle(RunOutcome.UPSTREAM_UNAVAILABLE, detail)
+            return settle(RunOutcome.UPSTREAM_UNAVAILABLE, detail, null)
         }
         // Brainstorm's own endpoint, down or full before it answered: nothing was written, so the
         // morning is tried again until its occurrence ends. After an answer it may have been billed: ended.
         if (fallback && !answered) {
             forgetRun(owner, occurrence)
-            return settle(RunOutcome.FALLBACK_UNAVAILABLE, detail)
+            return settle(RunOutcome.FALLBACK_UNAVAILABLE, detail, null)
         }
         val outcome =
             when {
@@ -918,7 +946,27 @@ class ObserverRunner(
                 else -> RunOutcome.WRITER_FAILED
             }
         endRun(owner, occurrence, outcome)
-        return settle(outcome, detail)
+        return settle(outcome, detail, null)
+    }
+
+    /**
+     * How a refusal of Brainstorm's AI gateway ends the run. An owner over their Policy's limit is
+     * [RunOutcome.AI_QUOTA], waited out as the gateway's `Retry-After` says; any other refusal (the
+     * ledger unreadable, every slot busy, the model server out of reach) is the gateway down or
+     * full, as [writerFailed] has it.
+     */
+    private suspend fun gatewayRefused(
+        e: GatewayRefusedException,
+        fallback: Boolean,
+        owner: HexKey,
+        occurrence: Long,
+        settle: Settle,
+    ): RunOutcome {
+        if (!e.refusal.isQuota) return writerFailed(e.writer, e.answered, fallback, owner, occurrence, settle)
+        val detail = listOfNotNull(e.refusal.reason, "after an answer".takeIf { e.answered }).joinToString(" ")
+        // After an answer (the plan) it may have been billed: ended. Before it, nothing was: tried again.
+        if (e.answered) endRun(owner, occurrence, RunOutcome.AI_QUOTA) else forgetRun(owner, occurrence)
+        return settle(RunOutcome.AI_QUOTA, detail, e.refusal.retryAfterSeconds.takeIf { !e.answered })
     }
 
     /**
@@ -1261,6 +1309,7 @@ class ObserverRunner(
                 // A key added while the fallback waited, or after it printed: decided again at once.
                 RunOutcome.FALLBACK_USED,
                 RunOutcome.FALLBACK_UNAVAILABLE,
+                RunOutcome.AI_QUOTA,
             )
 
         /** The `/models` listing before a print; a SIGTERM's grace waits for it. */

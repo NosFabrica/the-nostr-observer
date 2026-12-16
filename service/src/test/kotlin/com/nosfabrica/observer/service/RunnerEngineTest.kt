@@ -8,6 +8,7 @@ import com.nosfabrica.observer.frontpage.PrintResult
 import com.nosfabrica.observer.frontpage.RoutstrPricing
 import com.nosfabrica.observer.frontpage.SatsPricing
 import com.nosfabrica.observer.frontpage.SingleHttpClient
+import com.nosfabrica.observer.frontpage.WriterException
 import com.nosfabrica.observer.frontpage.WriterFailure
 import com.nosfabrica.observer.frontpage.WritingEffort
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -39,6 +40,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -80,6 +82,8 @@ class RunnerEngineTest : RunnerWorld() {
     /** An OpenAI-compatible endpoint, faked: each call takes the next of [answers] (status, text) and its body is kept. */
     private class FakeAi(
         vararg answers: Pair<Int, String>,
+        /** Sent with every answer that isn't a 2xx: a gateway's `X-Reason` and `Retry-After`. */
+        private val refusalHeaders: Map<String, String> = emptyMap(),
     ) {
         private val queue = answers.toMutableList()
         val bodies = mutableListOf<String>()
@@ -106,6 +110,7 @@ class RunnerEngineTest : RunnerWorld() {
                             .protocol(Protocol.HTTP_1_1)
                             .code(code)
                             .message("x")
+                            .apply { if (code !in 200..299) refusalHeaders.forEach { (k, v) -> header(k, v) } }
                             .body(body.toResponseBody("application/json".toMediaType()))
                             .build()
                     },
@@ -221,6 +226,67 @@ class RunnerEngineTest : RunnerWorld() {
             val own = FakeAi(200 to plan(note), 200 to page(note))
             pressWith(listOf(note), own).print(openRouter, "anthropic/claude-sonnet-4.5", owner.pubKey, "Vitor", PrintOptions())
             assertTrue(own.bodies.none { it.contains("\"user\":\"") }, own.bodies.toString())
+        }
+
+    private val fallbackKey = AgentKeyTag("sk-fallback-secret-5150", "https://fallback.example/v1")
+
+    private val fallbackOptions
+        get() = PrintOptions(listed = AgentModel("brainstorm-observer", maxOutputTokens = 32_000), endUser = owner.pubKey)
+
+    @Test
+    fun theGatewaysQuotaRefusalOfThePlanSendsNoPageCall() =
+        runBlocking {
+            val note = note()
+            val gateway =
+                FakeAi(
+                    429 to """{"detail":"over the limit"}""",
+                    200 to page(note),
+                    refusalHeaders = mapOf("X-Reason" to "ai-token-quota", "Retry-After" to "3600"),
+                )
+            val e =
+                assertFailsWith<GatewayRefusedException> {
+                    pressWith(listOf(note), gateway).print(fallbackKey, "brainstorm-observer", owner.pubKey, "Vitor", fallbackOptions)
+                }
+            assertTrue(e.refusal.isQuota)
+            assertEquals(3_600L, e.refusal.retryAfterSeconds)
+            assertFalse(e.answered)
+            // The plan alone reached the gateway: the page call, which it would refuse the same, was never sent.
+            assertEquals(1, gateway.bodies.size)
+            assertEquals(1, gateway.planCalls().size)
+        }
+
+    @Test
+    fun overTheLimitAtThePageAfterThePlanWasAnsweredSaysSo() =
+        runBlocking {
+            val note = note()
+            val gateway =
+                FakeAi(
+                    200 to plan(note),
+                    429 to """{"detail":"over the limit"}""",
+                    refusalHeaders =
+                        mapOf("X-Reason" to "ai-token-quota"),
+                )
+            val e =
+                assertFailsWith<GatewayRefusedException> {
+                    pressWith(listOf(note), gateway).print(fallbackKey, "brainstorm-observer", owner.pubKey, "Vitor", fallbackOptions)
+                }
+            assertTrue(e.answered, "the plan was answered: it may have been billed")
+            assertNull(e.refusal.retryAfterSeconds)
+            assertEquals(2, gateway.bodies.size)
+        }
+
+    @Test
+    fun anOwnKeysRefusalIsNeverReadAsTheGateways() =
+        runBlocking {
+            val note = note()
+            // A provider that happens to send the same header: not Brainstorm's gateway, so the engine's own failure.
+            val own = FakeAi(429 to "{}", 429 to "{}", refusalHeaders = mapOf("X-Reason" to "ai-token-quota"))
+            val e =
+                assertFailsWith<WriterException> {
+                    pressWith(listOf(note), own).print(openRouter, "anthropic/claude-sonnet-4.5", owner.pubKey, "Vitor", PrintOptions())
+                }
+            assertEquals(WriterFailure.RATE_LIMITED, e.failure)
+            assertEquals(2, own.bodies.size, "the plan's 429 falls back to the page call, as before")
         }
 
     @Test
