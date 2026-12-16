@@ -50,7 +50,9 @@ abstract class RunnerWorld {
     protected val runner =
         ObserverRunner(
             api = api,
-            nostr = RunnerNostr(relays, setOf(index), null),
+            // The test's clock, as [runnerWith]'s: on the wall clock, a site the tests date a month
+            // past [now] stopped being "ahead" once that month had passed (2026-12-12).
+            nostr = RunnerNostr(relays, setOf(index), null, now = { clock }),
             blossom = BlossomHttp(blossom.client),
             printer = printer,
             runs = runs,

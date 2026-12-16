@@ -137,8 +137,11 @@ turned on the Assistant's keys is looked at again as soon as its kind 12000 chan
 ## Brainstorm's fallback writer
 
 For an owner with **no AI model yet**, Brainstorm prints with its own writer, an OpenAI-compatible
-endpoint the deployment configures (`FALLBACK_*`; GetSoundAI's `brainstorm-observer` today), at
-Brainstorm's expense (`FallbackWriter`). Off unless configured. It replaces only today's `NO_KEY`,
+endpoint the deployment configures (`FALLBACK_*`), at Brainstorm's expense (`FallbackWriter`). That
+endpoint is brainstorm_server's metered AI gateway, `https://<api host>/ai/v1`, with the caller key
+the server lists for the Observer (`AI_GATEWAY_CALLER_KEYS` `observer:<key>`) as `FALLBACK_KEY` and
+`brainstorm-observer` as `FALLBACK_MODEL`: the gateway forwards to GetSoundAI and charges each call
+to the owner's Policy's AI token limit. GetSoundAI directly works too, unmetered. Off unless configured. It replaces only today's `NO_KEY`,
 and only when all of these hold:
 
 - the Assistant's kind 12000 holds no usable key;
@@ -150,7 +153,14 @@ and only when all of these hold:
 - their newest run in `observer.runs` is at least 20 hours older than this occurrence: one edition
   a day on Brainstorm's account, whatever the schedule's expression (`FALLBACK_USED` otherwise).
 
-A key that is there always wins, and one that fails is never replaced by the fallback.
+A key that is there always wins, and one that fails is never replaced by the fallback, unless
+the reader **names Brainstorm AI**: a schedule whose `key` param is the reserved
+`https://brainstorm.world/ai` alone (`FallbackWriter.NAMED_URL`, written by Brainstorm-UI when
+the reader picks Brainstorm AI) prints with this writer whatever keys the Assistant or the owner
+hold; neither list is read. Still one edition a day (`FALLBACK_USED`), and with no fallback
+configured it is `NO_KEY` (`detail=brainstorm-ai`), never another key. It is also the way past
+the owner's own kind 12000: the service can't decrypt it, so an emptied list still reads as a
+model the owner hasn't given the Assistant.
 
 Each call carries OpenAI's `user` field set to the owner (`EndUserField`), which the endpoint
 requires, and asks for at most `FALLBACK_MAX_TOKENS`, at Standard effort (`effort=deep` is not
@@ -162,10 +172,21 @@ its `model`.
 - **Down or full there**: any failure before the first answer forgets the claim and settles
   `FALLBACK_UNAVAILABLE` for 15 minutes, then tries again, until the occurrence ends. After an
   answer, a failure ends the run like any other (it may have been billed).
-- A key the owner adds meanwhile is used at once: both fallback outcomes are decided again when
+- **Over the owner's limit**: the gateway refuses with `429` and `X-Reason: ai-token-quota`
+  (`GatewayRefusals`, on the fallback's client only). The print's later calls are answered with the
+  same refusal without being sent (a refused plan doesn't lead to a refused page call), and it
+  settles `AI_QUOTA`. Before any answer the claim is forgotten and the morning tried again when the
+  gateway's `Retry-After` says, at least 15 minutes later; with no `Retry-After` (a Policy with no
+  AI), at the next occurrence. After an answer (the plan), the run is ended. A Policy's limit should
+  cover a print's reservations: the gateway holds `max_tokens` plus a quarter of the body's bytes
+  per call (about `FALLBACK_MAX_TOKENS` plus the corpus) until the call settles at what it used.
+- The gateway's other refusals (`ai-usage-unavailable`, `ai-gateway-busy`, `soundai-unreachable`)
+  are the endpoint down or full: `FALLBACK_UNAVAILABLE`, after one call, not two.
+- A key the owner adds meanwhile is used at once: the fallback outcomes are decided again when
   the Assistant's kind 12000 changes.
 
-The endpoint has to accept the service's address (GetSoundAI allowlists by IP). The key is
+The endpoint has to accept the service's address (GetSoundAI allowlists by IP; the gateway takes
+its caller key from anywhere). The key is
 never logged; log lines name the endpoint by host (`fallback writer: FallbackWriter(host=…)` at
 start) and a fallback print's outcome with `detail=fallback`.
 

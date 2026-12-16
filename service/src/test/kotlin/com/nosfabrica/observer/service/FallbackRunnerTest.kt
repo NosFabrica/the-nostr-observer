@@ -159,6 +159,149 @@ class FallbackRunnerTest : RunnerWorld() {
             assertNull(runs.find(ObserverRunner.TASK, owner.pubKey, six))
         }
 
+    /** A schedule whose `key` param names Brainstorm AI, as Brainstorm-UI writes it: the reserved URL alone. */
+    private fun namingBrainstormAi(url: String = FallbackWriter.NAMED_URL) = task(model = null, key = null).withParam("key", listOf(url))
+
+    @Test
+    fun aScheduleThatNamesBrainstormAiPrintsWithItOverTheAssistantsKeys() =
+        runTest {
+            world()
+            schedule(namingBrainstormAi())
+            assertEquals(RunOutcome.PRINTED, withFallback.run(owner.pubKey))
+            assertEquals(fallback.key, printer.calls.single().first)
+            assertEquals(owner.pubKey, printer.options.single().endUser)
+        }
+
+    @Test
+    fun namedItPrintsForAnOwnerWithAKeyListOfTheirOwn() =
+        runTest {
+            noModel(namingBrainstormAi("${FallbackWriter.NAMED_URL}/ "))
+            relays.put(ownerRelay, agentKeyList(owner, listOf(anthropic), createdAt = 1))
+            assertEquals(RunOutcome.PRINTED, withFallback.run(owner.pubKey))
+            assertEquals(fallback.key, printer.calls.single().first)
+        }
+
+    @Test
+    fun namedWhereThereIsNoFallbackItIsNoKeyAndNeverAnotherKey() =
+        runTest {
+            world()
+            schedule(namingBrainstormAi())
+            assertEquals(RunOutcome.NO_KEY, runner.run(owner.pubKey))
+            assertTrue(printer.calls.isEmpty(), "the Assistant's own keys are never used in its place")
+        }
+
+    @Test
+    fun namedItStillPrintsOneEditionADay() =
+        runTest {
+            world()
+            schedule(namingBrainstormAi())
+            runs.claim(ObserverRunner.TASK, owner.pubKey, six - 6 * 3_600)
+            runs.end(ObserverRunner.TASK, owner.pubKey, six - 6 * 3_600, RunOutcome.PRINTED.name)
+            assertEquals(RunOutcome.FALLBACK_USED, withFallback.run(owner.pubKey))
+            assertTrue(printer.calls.isEmpty())
+        }
+
+    @Test
+    fun anotherUrlOnBrainstormsHostIsAnEndpointNotTheName() =
+        runTest {
+            noModel(task(model = null, key = AgentKeyTag("sk-x-1234", "https://brainstorm.world/ai/v1")))
+            assertEquals(RunOutcome.NO_KEY, withFallback.run(owner.pubKey))
+            assertTrue(printer.calls.isEmpty())
+        }
+
+    private fun refused(
+        reason: String,
+        status: Int = 429,
+        retryAfter: Long? = null,
+        answered: Boolean = false,
+    ): (AgentKeyTag, String) -> PrintResult =
+        { _, _ ->
+            throw GatewayRefusedException(
+                GatewayRefusal(reason, status, retryAfter),
+                WriterException(WriterFailure.RATE_LIMITED, status),
+                answered,
+            )
+        }
+
+    @Test
+    fun anOwnerOverTheirLimitWaitsForTheGatewaysRetryAfterAndNothingIsWritten() =
+        runTest {
+            noModel()
+            printer.result = refused(GatewayRefusal.QUOTA, retryAfter = 7_200)
+            assertEquals(RunOutcome.AI_QUOTA, withFallback.run(owner.pubKey))
+            assertNull(runs.find(ObserverRunner.TASK, owner.pubKey, six), "nothing was spent: the claim is forgotten")
+            // Past the fallback's own 15 minutes but before the gateway's two hours: still settled, no call.
+            clock += ObserverRunner.FALLBACK_RETRY_SECONDS + 60
+            assertEquals(RunOutcome.AI_QUOTA, withFallback.run(owner.pubKey))
+            assertEquals(1, printer.calls.size)
+            // Past it: printed.
+            clock += 7_200
+            printer.result = { _, _ -> FakePrinter.printed() }
+            assertEquals(RunOutcome.PRINTED, withFallback.run(owner.pubKey))
+            assertEquals(2, printer.calls.size)
+        }
+
+    @Test
+    fun aRetryAfterShorterThanTheFallbacksOwnIsWaitedAsLongAsThat() =
+        runTest {
+            noModel()
+            printer.result = refused(GatewayRefusal.QUOTA, retryAfter = 5)
+            assertEquals(RunOutcome.AI_QUOTA, withFallback.run(owner.pubKey))
+            clock += 60
+            assertEquals(RunOutcome.AI_QUOTA, withFallback.run(owner.pubKey))
+            assertEquals(1, printer.calls.size)
+        }
+
+    @Test
+    fun aPolicyWithNoRetryAfterWaitsForTheNextOccurrence() =
+        runTest {
+            noModel()
+            // A Policy that allows no AI: the gateway sends no Retry-After.
+            printer.result = refused(GatewayRefusal.QUOTA)
+            assertEquals(RunOutcome.AI_QUOTA, withFallback.run(owner.pubKey))
+            clock += 12 * 3_600
+            assertEquals(RunOutcome.AI_QUOTA, withFallback.run(owner.pubKey))
+            assertEquals(1, printer.calls.size)
+        }
+
+    @Test
+    fun aKeyAddedWhileOverTheLimitIsUsedAtOnce() =
+        runTest {
+            noModel()
+            printer.result = refused(GatewayRefusal.QUOTA)
+            assertEquals(RunOutcome.AI_QUOTA, withFallback.run(owner.pubKey))
+            relays.put(assistantRelay, agentKeyList(assistant, listOf(openRouter), createdAt = 3))
+            printer.result = { _, _ -> FakePrinter.printed() }
+            assertEquals(RunOutcome.PRINTED, withFallback.run(owner.pubKey))
+            assertEquals(openRouter, printer.calls.last().first)
+        }
+
+    @Test
+    fun overTheLimitAfterThePlanWasAnsweredEndsTheRun() =
+        runTest {
+            noModel()
+            printer.result = refused(GatewayRefusal.QUOTA, retryAfter = 60, answered = true)
+            assertEquals(RunOutcome.AI_QUOTA, withFallback.run(owner.pubKey))
+            // The plan may have been billed: ended, never printed again on its own.
+            assertEquals(RunOutcome.AI_QUOTA.name, runs.find(ObserverRunner.TASK, owner.pubKey, six)?.outcome)
+            // Its row answers for the morning, past the gateway's Retry-After too.
+            clock += 3_600
+            assertEquals(RunOutcome.ATTEMPTED, withFallback.run(owner.pubKey))
+            assertEquals(1, printer.calls.size)
+        }
+
+    @Test
+    fun theGatewaysOtherRefusalsAreTheFallbackDownOrFull() =
+        runTest {
+            noModel()
+            for ((status, reason) in listOf(503 to "ai-usage-unavailable", 429 to "ai-gateway-busy", 502 to "soundai-unreachable")) {
+                val runs = MemoryRunStore()
+                printer.result = refused(reason, status)
+                assertEquals(RunOutcome.FALLBACK_UNAVAILABLE, runnerWith(runs = runs, fallback = fallback).run(owner.pubKey), reason)
+                assertNull(runs.find(ObserverRunner.TASK, owner.pubKey, six))
+            }
+        }
+
     @Test
     fun aFallbackRunThatFailedAfterAnAnswerIsEndedAndNotRunAgain() =
         runTest {
