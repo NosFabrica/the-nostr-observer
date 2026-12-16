@@ -1,6 +1,7 @@
 package com.nosfabrica.observer.service
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip5aStaticWebsites.observer.ObserverParams
 import com.vitorpamplona.quartz.nipFAAgentKeys.tags.AgentKeyTag
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -12,9 +13,10 @@ import okio.Buffer
 import java.net.URI
 
 /**
- * Brainstorm's own writer, for an owner who has **no AI model yet**: neither their Assistant's
- * NIP-FA list (kind 12000) nor their own holds one, and their schedule names no key. Everyone
- * else prints with their own key, as before; a key that fails is never replaced by this one.
+ * Brainstorm's own writer ("Brainstorm AI"), for an owner whose schedule names it ([NAMED_URL]),
+ * or who has **no AI model yet**: neither their Assistant's NIP-FA list (kind 12000) nor their own
+ * holds one, and their schedule names no key. Everyone else prints with their own key, as before;
+ * a key that fails is never replaced by this one.
  *
  * It is an OpenAI-compatible endpoint the deployment configures (brainstorm_server's metered AI
  * gateway, `/ai/v1`, in front of GetSoundAI's `brainstorm-observer`), never a URL a reader gave,
@@ -38,6 +40,20 @@ class FallbackWriter(
     override fun toString() = "FallbackWriter(host=$host, model=$model, maxOutputTokens=$maxOutputTokens, parallelism=$parallelism)"
 
     companion object {
+        /**
+         * The schedule's `key` param value that names Brainstorm AI, this writer, by name: a
+         * reserved name, never an endpoint (nothing is called there, and no NIP-FA key is at it,
+         * so an app without this writer finds no key to print with rather than another one).
+         * Brainstorm-UI writes it (`HOUSE_KEY_URL`, lib/frontPage/observerSchedule.ts).
+         */
+        const val NAMED_URL = "https://brainstorm.world/ai"
+
+        /** How a log line says the schedule named it. */
+        const val NAMED = "brainstorm-ai"
+
+        /** Whether the schedule's `key` choice names Brainstorm AI ([NAMED_URL], trimmed, without a trailing `/`). */
+        fun isNamedBy(choice: ObserverParams.KeyChoice?): Boolean = choice?.url?.trim()?.trimEnd('/') == NAMED_URL
+
         /** GetSoundAI's cap on `max_tokens` (its rules, 2026-12), which the gateway keeps too. */
         const val DEFAULT_MAX_OUTPUT_TOKENS = 32_000L
 

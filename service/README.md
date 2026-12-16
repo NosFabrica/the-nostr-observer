@@ -153,7 +153,14 @@ and only when all of these hold:
 - their newest run in `observer.runs` is at least 20 hours older than this occurrence: one edition
   a day on Brainstorm's account, whatever the schedule's expression (`FALLBACK_USED` otherwise).
 
-A key that is there always wins, and one that fails is never replaced by the fallback.
+A key that is there always wins, and one that fails is never replaced by the fallback, unless
+the reader **names Brainstorm AI**: a schedule whose `key` param is the reserved
+`https://brainstorm.world/ai` alone (`FallbackWriter.NAMED_URL`, written by Brainstorm-UI when
+the reader picks Brainstorm AI) prints with this writer whatever keys the Assistant or the owner
+hold; neither list is read. Still one edition a day (`FALLBACK_USED`), and with no fallback
+configured it is `NO_KEY` (`detail=brainstorm-ai`), never another key. It is also the way past
+the owner's own kind 12000: the service can't decrypt it, so an emptied list still reads as a
+model the owner hasn't given the Assistant.
 
 Each call carries OpenAI's `user` field set to the owner (`EndUserField`), which the endpoint
 requires, and asks for at most `FALLBACK_MAX_TOKENS`, at Standard effort (`effort=deep` is not

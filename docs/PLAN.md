@@ -41,8 +41,12 @@ These win over anything written here. Read them instead of a summary.
   **One exception, decided 2026-12-08:** for a reader with **no AI model yet** (no key in the
   Assistant's list, none of their own, none named in the schedule), the Assistant's service may
   print with Brainstorm's fallback writer (GetSoundAI's model, at Brainstorm's expense), at most
-  once a day; a key that is there always wins, and one that fails is never replaced. Only the
-  service has it: Amethyst and the apps print with the reader's key. See
+  once a day; a key that is there always wins, and one that fails is never replaced. **Widened
+  2026-12-16:** a reader may also **name** it: the schedule's `key` param holding the reserved
+  `https://brainstorm.world/ai` alone (`FallbackWriter.NAMED_URL`) prints with Brainstorm's
+  writer over any key they have, still once a day and metered by their plan (brainstorm_server's
+  AI gateway). No NIP-FA key is at that URL, so an app without the writer prints nothing rather
+  than another key. Only the service has it: Amethyst and the apps print with the reader's key. See
   [`service/README.md`](../service/README.md#brainstorms-fallback-writer). Quartz's
   `2026-11-11-observer-site.md` still says otherwise and needs the same change.
 - **A fixed 24-hour window.** **The model writes the whole document**; the engine inserts the

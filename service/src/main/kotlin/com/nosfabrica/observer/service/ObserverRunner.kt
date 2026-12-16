@@ -739,30 +739,43 @@ class ObserverRunner(
         if (servers.isEmpty()) return settle(RunOutcome.NO_SERVERS)
         if (!hasLens(owner, ownerRelays)) return settle(RunOutcome.NO_LENS)
 
-        val own =
-            when (val keys = assistantKey(pair, task, event, assistantRelays)) {
-                KeyRead.NoQuorum -> return report(owner, RunOutcome.NO_QUORUM, "kind 12000")
-                is KeyRead.Read -> {
-                    keysId = keys.listId
-                    keys.key
-                }
-            }
         // The `key` param names an endpoint: never another provider's key instead, model param or not.
         val choice = ObserverParams.keyChoice(task)
+        // Or it names Brainstorm AI ([FallbackWriter.NAMED_URL]): the owner chose Brainstorm's writer
+        // over any key of theirs, so the Assistant's keys aren't read, nor the owner's own list.
+        val namedBrainstormAi = FallbackWriter.isNamedBy(choice)
+        val own =
+            if (namedBrainstormAi) {
+                null
+            } else {
+                when (val keys = assistantKey(pair, task, event, assistantRelays)) {
+                    KeyRead.NoQuorum -> return report(owner, RunOutcome.NO_QUORUM, "kind 12000")
+                    is KeyRead.Read -> {
+                        keysId = keys.listId
+                        keys.key
+                    }
+                }
+            }
         val writer: FallbackWriter?
         val key: AgentKeyTag
         val model: String
         val effort: WritingEffort
         val listedModel: AgentModel?
         if (own == null) {
-            // Brainstorm's fallback is for an owner with no model yet, and only that: one who named a
-            // key chose to spend there, as with a key the Assistant lacks.
-            writer = fallback?.takeIf { choice == null } ?: return settle(RunOutcome.NO_KEY)
-            // An owner with a key list of their own has a model, not yet given to the Assistant:
-            // theirs to give, never printed on Brainstorm's account instead.
-            val (ownList, quorum) = nostr.newestWithQuorum(owner, ownerRelays, keyListFilter(owner))
-            if (!quorum) return report(owner, RunOutcome.NO_QUORUM, "owner's kind 12000")
-            if (ownList != null) return settle(RunOutcome.NO_KEY)
+            // Brainstorm's writer is for an owner who named it, or who has no model yet: one who
+            // named a key chose to spend there, as with a key the Assistant lacks. Named where this
+            // service has no fallback (production today): no key, as for a key the Assistant lacks.
+            writer = fallback?.takeIf { choice == null || namedBrainstormAi }
+                ?: return settle(RunOutcome.NO_KEY, FallbackWriter.NAMED.takeIf { namedBrainstormAi })
+            if (!namedBrainstormAi) {
+                // An owner with a key list of their own has a model, not yet given to the Assistant:
+                // theirs to give, never printed on Brainstorm's account unasked. (The list is
+                // encrypted to the owner: an empty one reads the same. Naming Brainstorm AI is the
+                // way past it.)
+                val (ownList, quorum) = nostr.newestWithQuorum(owner, ownerRelays, keyListFilter(owner))
+                if (!quorum) return report(owner, RunOutcome.NO_QUORUM, "owner's kind 12000")
+                if (ownList != null) return settle(RunOutcome.NO_KEY)
+            }
             // At most one edition a day on Brainstorm's account, whatever the schedule's expression says.
             val newest =
                 try {

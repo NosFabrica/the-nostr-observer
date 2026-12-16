@@ -159,6 +159,56 @@ class FallbackRunnerTest : RunnerWorld() {
             assertNull(runs.find(ObserverRunner.TASK, owner.pubKey, six))
         }
 
+    /** A schedule whose `key` param names Brainstorm AI, as Brainstorm-UI writes it: the reserved URL alone. */
+    private fun namingBrainstormAi(url: String = FallbackWriter.NAMED_URL) = task(model = null, key = null).withParam("key", listOf(url))
+
+    @Test
+    fun aScheduleThatNamesBrainstormAiPrintsWithItOverTheAssistantsKeys() =
+        runTest {
+            world()
+            schedule(namingBrainstormAi())
+            assertEquals(RunOutcome.PRINTED, withFallback.run(owner.pubKey))
+            assertEquals(fallback.key, printer.calls.single().first)
+            assertEquals(owner.pubKey, printer.options.single().endUser)
+        }
+
+    @Test
+    fun namedItPrintsForAnOwnerWithAKeyListOfTheirOwn() =
+        runTest {
+            noModel(namingBrainstormAi("${FallbackWriter.NAMED_URL}/ "))
+            relays.put(ownerRelay, agentKeyList(owner, listOf(anthropic), createdAt = 1))
+            assertEquals(RunOutcome.PRINTED, withFallback.run(owner.pubKey))
+            assertEquals(fallback.key, printer.calls.single().first)
+        }
+
+    @Test
+    fun namedWhereThereIsNoFallbackItIsNoKeyAndNeverAnotherKey() =
+        runTest {
+            world()
+            schedule(namingBrainstormAi())
+            assertEquals(RunOutcome.NO_KEY, runner.run(owner.pubKey))
+            assertTrue(printer.calls.isEmpty(), "the Assistant's own keys are never used in its place")
+        }
+
+    @Test
+    fun namedItStillPrintsOneEditionADay() =
+        runTest {
+            world()
+            schedule(namingBrainstormAi())
+            runs.claim(ObserverRunner.TASK, owner.pubKey, six - 6 * 3_600)
+            runs.end(ObserverRunner.TASK, owner.pubKey, six - 6 * 3_600, RunOutcome.PRINTED.name)
+            assertEquals(RunOutcome.FALLBACK_USED, withFallback.run(owner.pubKey))
+            assertTrue(printer.calls.isEmpty())
+        }
+
+    @Test
+    fun anotherUrlOnBrainstormsHostIsAnEndpointNotTheName() =
+        runTest {
+            noModel(task(model = null, key = AgentKeyTag("sk-x-1234", "https://brainstorm.world/ai/v1")))
+            assertEquals(RunOutcome.NO_KEY, withFallback.run(owner.pubKey))
+            assertTrue(printer.calls.isEmpty())
+        }
+
     private fun refused(
         reason: String,
         status: Int = 429,
