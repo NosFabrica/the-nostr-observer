@@ -340,7 +340,7 @@ fun digest(
     p()
     p("The same window read WITHOUT the lens returned ${corpus.control.size} notes.")
     p("Of those, ${corpus.overlap} also appear in the ${corpus.desks["notes"]?.size ?: 0} ranked notes.")
-    p("That overlap is the measurement: a low number means the lens is doing the work.")
+    p("If you print these figures, print the two counts alone, in The Instrument.")
     p()
 
     if (fitted.trimmed.isNotEmpty()) {
