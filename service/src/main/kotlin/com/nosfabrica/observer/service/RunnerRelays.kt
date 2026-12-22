@@ -170,6 +170,11 @@ class WriteRelays(
     /** Their write relays, vetted (`wss`, no internal host); empty unless [state] is [State.LISTED]. */
     val relays: Set<NormalizedRelayUrl>,
     val state: State,
+    /**
+     * Their read (inbox) relays from the same list, vetted the same way: where an event that tags
+     * them goes, so their notifications find it (NIP-65). [state] says nothing about these.
+     */
+    val inbox: Set<NormalizedRelayUrl> = emptySet(),
 ) {
     enum class State {
         /** Their newest list was read, and names [relays]. */
@@ -286,6 +291,10 @@ class RunnerNostr(
     /** [pubkey]'s NIP-65 write relays, and whether the read can be judged on ([WriteRelays.State]). Cached ([relayListTtlSeconds]). */
     suspend fun writeRelayList(pubkey: HexKey): WriteRelays = writeRelaysOf(listOf(pubkey))[pubkey] ?: WriteRelays.UNKNOWN
 
+    /** Each of [pubkeys]' NIP-65 read (inbox) relays, from the same cached read as [writeRelaysOf]; empty when unknown or none. */
+    suspend fun inboxRelaysOf(pubkeys: Collection<HexKey>): Map<HexKey, Set<NormalizedRelayUrl>> =
+        writeRelaysOf(pubkeys).mapValues { it.value.inbox }
+
     /**
      * Each of [pubkeys]' NIP-65 write relays, read from the index relays ([byAuthors]), and
      * reused for [relayListTtlSeconds]: [WriteRelays.State.UNKNOWN] for one no index relay
@@ -331,19 +340,24 @@ class RunnerNostr(
      * the owner's newest schedule is on relays the service won't ask, so the index can't stand in.
      */
     private fun vetted(list: AdvertisedRelayListEvent): WriteRelays {
+        val inbox = vettedUrls(list.readRelays().orEmpty())
         val listed = list.writeRelays().orEmpty()
-        if (listed.isEmpty()) return WriteRelays(emptySet(), WriteRelays.State.NONE)
-        // The first [MAX_WRITE_RELAYS], in the list's order: one owner listing hundreds would
-        // otherwise open that many sockets for one read.
-        val relays =
-            listed
-                .filter { UrlGuard.refusal(it, setOf("wss")) == null }
-                .mapNotNull { RelayUrlNormalizer.normalizeOrNull(it) }
-                .distinct()
-                .take(MAX_WRITE_RELAYS)
-                .toSet()
-        return WriteRelays(relays, if (relays.isEmpty()) WriteRelays.State.REFUSED else WriteRelays.State.LISTED)
+        if (listed.isEmpty()) return WriteRelays(emptySet(), WriteRelays.State.NONE, inbox)
+        val relays = vettedUrls(listed)
+        return WriteRelays(relays, if (relays.isEmpty()) WriteRelays.State.REFUSED else WriteRelays.State.LISTED, inbox)
     }
+
+    /**
+     * [listed] as `wss` URLs with no internal host, and only the first [MAX_WRITE_RELAYS], in the
+     * list's order: one person listing hundreds would otherwise open that many sockets.
+     */
+    private fun vettedUrls(listed: List<String>): Set<NormalizedRelayUrl> =
+        listed
+            .filter { UrlGuard.refusal(it, setOf("wss")) == null }
+            .mapNotNull { RelayUrlNormalizer.normalizeOrNull(it) }
+            .distinct()
+            .take(MAX_WRITE_RELAYS)
+            .toSet()
 
     /** The newest event matching [filter] by [author] on [relays] plus the index relays. */
     suspend fun newest(

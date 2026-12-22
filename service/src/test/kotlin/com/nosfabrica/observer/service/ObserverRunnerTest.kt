@@ -54,6 +54,75 @@ class ObserverRunnerTest : RunnerWorld() {
         }
 
     @Test
+    fun theSiteAlsoGoesToTheInboxOfTheOwnerItTags() =
+        runTest {
+            world()
+            // The owner reads on their own relay and one more: NIP-65's inbox, where a mention of them goes.
+            val inboxRelay = relay("wss://inbox.owner.example")
+            relays.put(
+                index,
+                owner.signed(
+                    10002,
+                    arrayOf(
+                        arrayOf("r", ownerRelay.url, "write"),
+                        arrayOf("r", inboxRelay.url, "read"),
+                        arrayOf("r", assistantRelay.url, "read"),
+                    ),
+                    createdAt = 2,
+                ),
+            )
+            schedule()
+            assertEquals(RunOutcome.PRINTED, runner.run(owner.pubKey))
+
+            val (first, firstTo) = relays.published[0]
+            assertEquals(setOf(assistantRelay), firstTo)
+            // The same signed site, to their inbox, without the relay it already went to.
+            val (second, secondTo) = relays.published[1]
+            assertEquals(first.id, second.id)
+            assertEquals(setOf(inboxRelay), secondTo)
+            assertEquals(2, relays.published.size)
+        }
+
+    @Test
+    fun aTaggedInboxThatFailsStillPublishesTheSite() =
+        runTest {
+            world()
+            val inboxRelay = relay("wss://inbox.owner.example")
+            relays.put(
+                index,
+                owner.signed(10002, arrayOf(arrayOf("r", ownerRelay.url, "write"), arrayOf("r", inboxRelay.url, "read")), createdAt = 2),
+            )
+            relays.down = setOf(inboxRelay)
+            schedule()
+            assertEquals(RunOutcome.PRINTED, runner.run(owner.pubKey))
+            assertEquals(setOf(assistantRelay), relays.published.first().second)
+        }
+
+    @Test
+    fun taggedKeysAreTheSitesHexPTagsOnly() {
+        val a = "a".repeat(64)
+        val b = "B".repeat(64)
+        val event =
+            Event(
+                "0".repeat(64),
+                "c".repeat(64),
+                1,
+                35128,
+                arrayOf(
+                    arrayOf("p", a),
+                    arrayOf("p", b),
+                    arrayOf("p", "npub1x"),
+                    arrayOf("p"),
+                    arrayOf("e", "d".repeat(64)),
+                    arrayOf("p", a),
+                ),
+                "",
+                "0".repeat(128),
+            )
+        assertEquals(setOf(a, b.lowercase()), AssistantSiteIO.taggedKeys(event))
+    }
+
+    @Test
     fun anInterruptedRunIsNeverPrintedAgain() =
         runTest {
             world()

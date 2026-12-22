@@ -34,7 +34,8 @@ internal fun asNamedSite(event: Event): NamedSiteEvent? =
 /**
  * The Assistant's Observer site for one owner (NIP-FB, Runner; Quartz's observer-site plan, "The
  * Assistant as runner"): kind 35128 `d=observer` signed by the Assistant with `["p", owner]`,
- * read from and published to the Assistant's write relays. Its files go only to the OWNER's
+ * read from and published to the Assistant's write relays, and sent as well to the read (inbox)
+ * relays of everyone it tags, so their notifications find it (NIP-65). Its files go only to the OWNER's
  * Blossom servers (their kind 10063, [ownerServers]), each upload authorised by the Assistant
  * ([AssistantSigner]). A server that refuses fails the upload; there is no fallback server.
  */
@@ -128,11 +129,48 @@ class AssistantSiteIO(
         }
         val accepted = nostr.access.publish(site, assistantRelays)
         if (accepted == 0) throw AssistantException("no relay accepted the Observer site")
+        toInboxes(site)
         return site
     }
 
+    /**
+     * [site] to the inbox relays of every key it tags (NIP-65), those it already went to left out.
+     * Best effort: the site is published once the Assistant's own relays have it, so a tagged
+     * person's relays failing only costs them the notification.
+     */
+    private suspend fun toInboxes(site: NamedSiteEvent) {
+        val tagged = taggedKeys(site) - assistant
+        if (tagged.isEmpty()) return
+        try {
+            val inbox =
+                nostr
+                    .inboxRelaysOf(tagged)
+                    .values
+                    .flatten()
+                    .toSet() - assistantRelays
+            if (inbox.isEmpty()) return
+            val accepted = nostr.access.publish(site, inbox)
+            Log.d(TAG) { "owner=$owner kind=${site.kind} inboxes accepted=$accepted of ${inbox.size}" }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG) { "owner=$owner kind=${site.kind} inboxes failed: ${e.javaClass.simpleName}" }
+        }
+    }
+
     companion object {
+        private const val TAG = "AssistantSiteIO"
         const val AUTH_SECONDS = 300L
+
+        /** The distinct lowercase hex keys [event]'s `p` tags name; anything else in a `p` names nobody. */
+        internal fun taggedKeys(event: Event): Set<HexKey> =
+            event.tags
+                .filter { it.size > 1 && it[0] == "p" }
+                .map { it[1].lowercase() }
+                .filter { HEX64.matches(it) }
+                .toSet()
+
+        private val HEX64 = Regex("^[0-9a-f]{64}$")
     }
 }
 

@@ -119,7 +119,10 @@ tables: it learns that an occurrence is settled from the `200` this service answ
     `p`).
 17. Publishes the **Assistant's** Observer site (35128, `d=observer`, `["p", owner]`), signed by
     the Assistant (with `["client","Brainstorm"]`), to the Assistant's write relays, checked to
-    verify and to be the Assistant's site for that owner. The edition is dated by the occurrence
+    verify and to be the Assistant's site for that owner. Then, best effort, the same event goes
+    to the NIP-65 read (inbox) relays of every key it tags (today the owner), less the relays it
+    already went to, so the owner's notifications find it; a failure there doesn't fail the
+    publish. The edition is dated by the occurrence
     it is for, on the schedule's calendar, never by when the print finished. Out: the paper's
     row is deleted.
 18. **Ends the run** with its outcome (`PRINTED`, or `PUBLISH_PENDING` when the publish failed).
