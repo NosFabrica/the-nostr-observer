@@ -1,6 +1,6 @@
 [versions]
 # Quartz's own Kotlin: its metadata is read by this compiler.
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 app = "0.2.0"
 
 # Quartz from JitPack (vitorpamplona/quartz @ commit): the Observer site, NIP-FA, NIP-FB and
@@ -19,13 +19,13 @@ quartz = "8c21607e05e77ecf88de8013d849949362411176"
 cryptoKmp = "2.1.0"
 
 coroutines = "1.11.0"
-serialization = "1.12.0"
+serialization = "1.13.0"
 okhttp = "5.5.1"
-jsoup = "1.23.2"
+jsoup = "1.24.1"
 # The service's Postgres (brainstorm_server's `brainstorm_nsec` columns, its own `observer` schema).
 # BSD-2-Clause (its POM's <licenses>); its one required runtime dependency, checker-qual, is MIT.
-postgresql = "42.7.14"
-spotless = "8.8.0"
+postgresql = "42.7.15"
+spotless = "8.12.0"
 ktlint = "1.7.1"
 
 [libraries]
