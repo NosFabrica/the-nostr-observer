@@ -504,7 +504,7 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
   p('')
   p(`The same window read WITHOUT the lens returned ${corpus.control.length} notes.`)
   p(`Of those, ${corpus.overlap} also appear in the ${corpus.desks.notes?.length || 0} ranked notes.`)
-  p('That overlap is the measurement: a low number means the lens is doing the work.')
+  p('If you print these figures, print the two counts alone, in The Instrument.')
   p('')
 
   const dropped = Object.entries(trimmed)

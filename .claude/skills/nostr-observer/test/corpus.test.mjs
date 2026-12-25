@@ -150,6 +150,14 @@ test('the digest is bounded, and says what it held back', async () => {
   assert.ok(text.length < DEFAULT_DIGEST_BUDGET * 1.1, `digest was ${text.length} characters`)
 })
 
+test('the digest gives the overlap as counts, with no line about what it means', async () => {
+  const { digest } = await import('../scripts/corpus.mjs')
+  const text = digest({ observerNpub: 'n', relay: 'r', floor: 20, since: 0, until: 1, code: 'A', desks: { notes: [] }, control: [], overlap: 0, profiles: {}, art: [] })
+  // A sentence that says what the overlap means gets printed in the paper as the editor's own.
+  assert.match(text, /print the two counts alone, in The Instrument/)
+  assert.doesNotMatch(text, /is the measurement|doing the work/)
+})
+
 test('a quiet day is never trimmed', async () => {
   const { fit } = await import('../scripts/corpus.mjs')
   const quiet = { notes: Array.from({ length: 30 }, (_, i) => ({ id: String(i).padStart(64, '0'), pubkey: 'a', content: 'short', tags: [] })) }
