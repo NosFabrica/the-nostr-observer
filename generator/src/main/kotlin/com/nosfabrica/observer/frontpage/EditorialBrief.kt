@@ -26,9 +26,9 @@ package com.nosfabrica.observer.frontpage
  * Ported from NosFabrica/the-nostr-observer @ 0901b92 (MIT, see ./LICENSE.observer). The
  * journalism is the skill's editorial.md word for word; what this app does around it (two passes,
  * the inserted house stylesheet, continuity, the local clock, the check) is written in where it
- * applies. Brainstorm's client/src/lib/frontPage/editorial.md is the same text: trimmed, the two
- * hash to the value `EditorialBriefTest` pins, and a change here is a change there. Kept as a constant
- * because commons has no resources.
+ * applies. Brainstorm's client/src/lib/frontPage/editorial.md began as the same text and has its own
+ * wording and hash since; "How many stories" is this repo's, to be upstreamed to Amethyst.
+ * `EditorialBriefTest` pins this one's hash. Kept as a constant because commons has no resources.
  */
 internal const val EDITORIAL_BRIEF: String =
     """
@@ -36,7 +36,7 @@ internal const val EDITORIAL_BRIEF: String =
   Ported from NosFabrica/the-nostr-observer @ 0901b92 (MIT, see ./LICENSE.observer):
   .claude/skills/nostr-observer/reference/editorial.md. The journalism is the skill's,
   word for word; what this app does around it is written in where it applies.
-  Amethyst's EditorialBrief.kt and Brainstorm's editorial.md carry this same text.
+  Amethyst's EditorialBrief.kt and Brainstorm's editorial.md carry their own copies.
 -->
 
 You are the editor of a one-reader daily newspaper.
@@ -98,6 +98,21 @@ good morning is one sentence in a diary column, not nine paragraphs.
 Never pad. A quiet day should produce a short, honest paper — a thin
 single-column edition is charming, and four columns of filler is the one thing
 that would give the game away.
+
+## How many stories
+
+An ordinary day fills a broadsheet. Aim for fifteen to twenty separate stories,
+from as many different people as the day gives you:
+
+- the lead, and four to six more reported at some length;
+- the rest as briefs, each with its own small headline, one or two sentences and
+  a Source link, gathered in a column or two;
+- a Long Reads column with a line on every long-form post worth the reader's
+  time — who wrote it and what it argues — not only the one or two you report.
+
+More stories, not more words: make room by telling each one shorter. A brief
+still says something that happened. Good mornings and spam are not briefs, and
+when the day does not hold fifteen stories, run the ones it has.
 
 ## Yesterday's paper
 

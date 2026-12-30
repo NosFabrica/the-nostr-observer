@@ -264,7 +264,7 @@ test('the Kitchen survives trimming: it is trimmed only after every other desk',
   }))
   // Ten long recipes cost more than anything else here, so by size alone
   // they would go first.
-  const desks = { notes: mk(400, 1, 280), articles: mk(100, 30023, 5000), kitchen: mk(10, 30023, 6000) }
+  const desks = { notes: mk(600, 1, 280), articles: mk(100, 30023, 5000), kitchen: mk(10, 30023, 6000) }
   const { kept, trimmed } = fit(desks)
   assert.equal(kept.kitchen.length, 10)
   assert.equal(trimmed.kitchen, undefined)

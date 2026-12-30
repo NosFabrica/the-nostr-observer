@@ -55,6 +55,21 @@ Never pad. A quiet day should produce a short, honest paper — a thin
 single-column edition is charming, and four columns of filler is the one thing
 that would give the game away.
 
+## How many stories
+
+An ordinary day fills a broadsheet. Aim for fifteen to twenty separate stories,
+from as many different people as the day gives you:
+
+- the lead, and four to six more reported at some length;
+- the rest as briefs, each with its own small headline, one or two sentences and
+  a Source link, gathered in a column or two;
+- a Long Reads column with a line on every long-form post worth the reader's
+  time — who wrote it and what it argues — not only the one or two you report.
+
+More stories, not more words: make room by telling each one shorter. A brief
+still says something that happened. Good mornings and spam are not briefs, and
+when the day does not hold fifteen stories, run the ones it has.
+
 ## The layout is yours, and it should change
 
 The shape of the page is a judgement about the day, not a template. One enormous

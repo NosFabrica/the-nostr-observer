@@ -29,11 +29,11 @@ import kotlin.test.assertTrue
 
 class EditorialBriefTest {
     /**
-     * The brief is one text in two apps: Brainstorm's client/src/lib/frontPage/editorial.md pins
-     * the same hash of its trimmed text. Change both, and this, together.
+     * The hash of the brief's trimmed text, so it changes only on purpose. Brainstorm's
+     * client/src/lib/frontPage/editorial.md has its own wording and pins its own.
      */
     @Test
-    fun theBriefIsTheOneBrainstormCarries() {
+    fun theBriefChangesOnlyOnPurpose() {
         assertEquals(BRIEF_SHA256, sha256(EDITORIAL_BRIEF.trim().encodeToByteArray()).toHexKey())
     }
 
@@ -43,12 +43,12 @@ class EditorialBriefTest {
         listOf("Corrections for this harness", "Step 5", "both light and dark themes", "og:title", "twitter:", "UTC", "NO CONTINUITY", "thrown away", "second refusal", "jumble", "njump", "zap.stream", "shopstr").forEach {
             assertFalse(EDITORIAL_BRIEF.contains(it), it)
         }
-        listOf("Vol. I · No. N", "<style id=\"house\"></style>", "<!-- sections:", "Every `<img>` has an `alt`", "Never describe a picture you have not seen", "a quote that fails is sent back to you to fix", "## The Kitchen", "Never invent a quantity", "<CITE_BASE><64-hex-event-id>", "<PROFILE_BASE><64-hex>").forEach {
+        listOf("Vol. I · No. N", "<style id=\"house\"></style>", "<!-- sections:", "Every `<img>` has an `alt`", "Never describe a picture you have not seen", "a quote that fails is sent back to you to fix", "## The Kitchen", "## How many stories", "Never invent a quantity", "<CITE_BASE><64-hex-event-id>", "<PROFILE_BASE><64-hex>").forEach {
             assertTrue(EDITORIAL_BRIEF.contains(it), it)
         }
     }
 
     companion object {
-        const val BRIEF_SHA256 = "f3b16ee788ba8d859dfeb349c94c7facbf7158eaa02d5151ee94618972b24792"
+        const val BRIEF_SHA256 = "945babfb012c29121c2e19d5cde6c04b8691d572f490f4350b1089ab22ef6002"
     }
 }

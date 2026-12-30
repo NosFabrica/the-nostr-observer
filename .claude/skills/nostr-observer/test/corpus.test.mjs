@@ -134,12 +134,12 @@ test('the digest is bounded, and says what it held back', async () => {
   const mk = (n, kind, len) => Array.from({ length: n }, (_, i) => ({
     id: String(i).padStart(64, '0'), pubkey: 'aa'.repeat(32), kind, created_at: 1_786_900_000, content: 'x'.repeat(len), tags: [],
   }))
-  const desks = { notes: mk(400, 1, 280), articles: mk(100, 30023, 5000), calendar: mk(100, 31923, 300) }
+  const desks = { notes: mk(600, 1, 400), articles: mk(100, 30023, 5000), calendar: mk(100, 31923, 300) }
   const { kept, trimmed } = fit(desks)
 
   assert.ok(Object.keys(trimmed).length > 0, 'a busy window should be trimmed')
-  assert.ok(kept.notes.length >= 300, `notes must keep their floor, kept ${kept.notes.length}`)
-  assert.ok(kept.articles.length < 100, 'long-form gives way before the notes do')
+  assert.ok(kept.notes.length >= 400, `notes must keep their floor, kept ${kept.notes.length}`)
+  assert.ok(kept.articles.length < 100, 'long-form gives way once the notes are at their floor')
 
   const text = digest({ observerNpub: 'n', relay: 'r', floor: 20, since: 0, until: 1, code: 'A', desks, control: [], overlap: 0, profiles: {}, art: [] })
   // NO SILENT CAPS: a digest that quietly drops half the long-form reads as a

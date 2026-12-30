@@ -87,13 +87,16 @@ export const DEFAULT_TRUST_FLOOR = 20
  * number this whole product exists to report — goes to ~100%.
  */
 export const DESKS = [
-  { key: 'notes', kinds: [1], label: 'Notes', limit: 400 },
+  // 600, not more: measured 2026-12-30, notes alone fill any limit asked for
+  // (1,200 of 1,200). 400 to 600 took the desk from 136 authors to 195.
+  { key: 'notes', kinds: [1], label: 'Notes', limit: 600 },
   { key: 'pictures', kinds: [20], label: 'Picture posts', limit: 60 },
   // A kind 30311 is replaceable and carries a `status`, so the record of a
   // finished stream sits in the window looking exactly like a running one.
   // Measured: of 18 in a 24-hour window, 11 were live and 7 had ended.
   // Listings for something that finished this morning are not listings.
-  { key: 'live', kinds: [30311], label: 'Live now', limit: 30, keeps: (e) => (tagValue(e, 'status') || '').toLowerCase() === 'live' },
+  // They are dropped after the limit (23 of 33 on 2026-12-30), so it has room.
+  { key: 'live', kinds: [30311], label: 'Live now', limit: 60, keeps: (e) => (tagValue(e, 'status') || '').toLowerCase() === 'live' },
   { key: 'polls', kinds: [1068], label: 'Polls', limit: 20 },
   // NIP-71 moved video to kinds 21 and 22, replacing 34235 and 34236. Measured
   // on one 24-hour window at floor 20: kind 21 -> 0, kind 34235 -> 6; kind 22
@@ -424,17 +427,17 @@ const DEFAULT_EXCERPT = 500
  * The point of the budget is to stop a runaway window, not to ration a normal
  * one — a quiet day comes in at a tenth of this and is never touched.
  */
-export const DEFAULT_DIGEST_BUDGET = 200_000
+export const DEFAULT_DIGEST_BUDGET = 260_000
 
 /**
  * What a desk keeps even when the budget bites.
  *
  * Trimming purely by size punishes the biggest desk, and the biggest desk is
- * the notes — the spine of the front page. Trimming that to 64 of 400 to
+ * the notes — the spine of the front page. Trimming that to 64 of 600 to
  * protect a long-form column nobody asked for is the budget making an
  * editorial decision, which is not its job.
  */
-const FLOOR = { notes: 300, kitchen: 3 }
+const FLOOR = { notes: 400, kitchen: 3 }
 const DEFAULT_FLOOR = 20
 
 /**
