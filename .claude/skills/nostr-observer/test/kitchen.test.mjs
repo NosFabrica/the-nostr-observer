@@ -103,7 +103,8 @@ test('the Kitchen alone reads 30 days back; every other desk and the control kee
   try {
     await pull({ relay: relay.url, observerHex: OBSERVER, until: UNTIL, idleMs: 2_000 })
   } finally { closeAll(); await relay.close() }
-  const ranked = asked.filter((f) => !f.kinds.includes(0))
+  // Not the names, nor the reads for who responded, which have no window.
+  const ranked = asked.filter((f) => !f.kinds.includes(0) && !f['#e'] && !f['#q'] && !f['#a'])
   assert.equal(ranked.length, DESKS.length + 1, 'one REQ per desk plus the control')
   const tagged = ranked.filter((f) => f['#t'])
   assert.equal(tagged.length, 1, 'only the Kitchen narrows by tag')
@@ -264,7 +265,7 @@ test('the Kitchen survives trimming: it is trimmed only after every other desk',
   }))
   // Ten long recipes cost more than anything else here, so by size alone
   // they would go first.
-  const desks = { notes: mk(400, 1, 280), articles: mk(100, 30023, 5000), kitchen: mk(10, 30023, 6000) }
+  const desks = { notes: mk(600, 1, 400), articles: mk(100, 30023, 5000), kitchen: mk(10, 30023, 6000) }
   const { kept, trimmed } = fit(desks)
   assert.equal(kept.kitchen.length, 10)
   assert.equal(trimmed.kitchen, undefined)

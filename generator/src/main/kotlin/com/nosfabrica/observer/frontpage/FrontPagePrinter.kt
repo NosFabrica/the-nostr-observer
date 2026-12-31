@@ -132,13 +132,14 @@ fun gateOf(
         else -> FrontPageGate.READY
     }
 
-/** A call's output limit for [model]: the plan's ([planTokenLimit]) or the page's ([outputTokenLimit]). */
+/** A call's output limit for [model]: the plan's ([planTokenLimit]), the look's ([LOOK_MAX_TOKENS]) or the page's ([outputTokenLimit]). */
 fun outputLimitFor(
     model: AgentModel,
     call: WriteCall,
 ): Int =
     when (call.purpose) {
         WriteCall.Purpose.PLAN -> planTokenLimit(model)
+        WriteCall.Purpose.LOOK -> minOf(planTokenLimit(model), LOOK_MAX_TOKENS)
         WriteCall.Purpose.PAGE -> outputTokenLimit(model, approxTokens(call.messages.sumOf { it.text.length }))
     }
 

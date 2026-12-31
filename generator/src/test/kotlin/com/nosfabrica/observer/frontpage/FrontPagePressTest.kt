@@ -85,6 +85,7 @@ class FrontPagePressTest {
         calls: MutableList<WriteCall> = mutableListOf(),
         plans: MutableList<String> = mutableListOf(plan),
         planFailure: WriterFailure? = null,
+        look: (List<ChatImage>) -> String = { "{\"pictures\": []}" },
     ) = FrontPagePress(
         client = client,
         relay = relay,
@@ -94,6 +95,16 @@ class FrontPagePressTest {
             if (call.purpose == WriteCall.Purpose.PLAN) {
                 planFailure?.let { throw WriterException(it, 500) }
                 Written(plans.removeAt(0), Usage(10, 5))
+            } else if (call.purpose == WriteCall.Purpose.LOOK) {
+                Written(
+                    look(
+                        call.messages
+                            .single()
+                            .images
+                            .orEmpty(),
+                    ),
+                    Usage(3, 2),
+                )
             } else {
                 val text = pages.removeAt(0)
                 onEvent(WriterEvent.Text(text, text.length))
@@ -124,8 +135,83 @@ class FrontPagePressTest {
             val writing = steps.indexOfFirst { it is PrintStep.Write && it.phase != WritePhase.PLANNING }
             assertTrue(planning in 0 until writing)
             // Every ranked desk carries the floor; the control and names say include:spam.
-            assertTrue(client.filters.filter { it.search!!.startsWith("observer:") && it.search!!.contains("gte") }.size == DESKS.size)
+            assertTrue(
+                client.filters
+                    .filter {
+                        it.search!!.startsWith("observer:") && it.search!!.contains("gte") &&
+                            it.tags
+                                ?.keys
+                                .orEmpty()
+                                .none { tag -> tag in setOf("e", "q") }
+                    }.size == DESKS.size,
+            )
             assertTrue(client.filters.any { it.kinds == listOf(0) && it.search == INCLUDE_SPAM })
+        }
+
+    @Test
+    fun thePullKeepsTheRelaysRankingAndReadsWhatANoteAnswers() =
+        runBlocking {
+            val long = "Said at enough length that it stands up in a newspaper column by itself, with nothing around it at all."
+            val parent = event(90, content = "Is it down?")
+            // Best-ranked first, which is oldest first here: sorting by time would turn it around.
+            val ranked = listOf(event(1, content = long, tags = arrayOf(arrayOf("e", parent.id, "", "reply"))), event(2, content = long), event(3, content = long))
+            val client =
+                ScriptedRelay(
+                    ranked = {
+                        when {
+                            it.ids != null -> listOf(parent)
+                            it.kinds == listOf(1) -> ranked
+                            else -> emptyList()
+                        }
+                    },
+                    anonymous = { emptyList() },
+                )
+            val corpus = press(client, mutableListOf()).pull(OBSERVER, 1_794_268_800L)
+            assertEquals(ranked, corpus.desks["notes"])
+            assertEquals(mapOf(parent.id to parent), corpus.context)
+            val byId = client.filters.single { it.ids != null }
+            assertEquals(listOf(parent.id), byId.ids)
+            assertEquals("observer:$OBSERVER filter:rank:gte:20", byId.search)
+        }
+
+    @Test
+    fun thePullDropsWhatNobodyRespondedToAndKeepsTheAnswers() =
+        runBlocking {
+            val long = "Said at enough length that it stands up in a newspaper column by itself, with nothing around it at all."
+            val quiet = event(1, content = long)
+            val liked = event(2, content = long)
+            val argued = event(3, content = long)
+            val answer = event(4, content = long, pubkey = "4".repeat(64), tags = arrayOf(arrayOf("e", argued.id, "", "root")))
+            val said =
+                listOf(
+                    answer,
+                    event(5, 7, content = "+", pubkey = "5".repeat(64), tags = arrayOf(arrayOf("e", argued.id))),
+                    event(6, 7, content = "+", pubkey = "5".repeat(64), tags = arrayOf(arrayOf("e", liked.id))),
+                )
+
+            suspend fun pulled(responses: List<Event>) =
+                press(
+                    ScriptedRelay(
+                        ranked = {
+                            when {
+                                it.tags?.containsKey("e") == true -> responses
+                                it.tags != null -> emptyList()
+                                it.kinds == listOf(1) -> listOf(quiet, liked, argued)
+                                else -> emptyList()
+                            }
+                        },
+                        anonymous = { emptyList() },
+                    ),
+                    mutableListOf(),
+                ).pull(OBSERVER, 1_794_268_800L)
+            val corpus = pulled(said)
+            assertEquals(listOf(argued, liked), corpus.desks["notes"])
+            assertEquals(listOf(answer), corpus.desks[ANSWERS_DESK])
+            assertEquals(2, corpus.responses?.get(argued.id)?.people)
+            // Everything read counts, kept or not: three notes and three responses.
+            assertEquals(6, corpus.read.events)
+            // Nobody at all is a read that failed, not a day without a story.
+            assertEquals(listOf(quiet, liked, argued), pulled(emptyList()).desks["notes"])
         }
 
     @Test
@@ -149,6 +235,75 @@ class FrontPagePressTest {
             assertFalse(write.contains("f".repeat(64)))
             assertTrue(write.indexOf("</full>") < write.indexOf("The relay held"))
             assertTrue(write.endsWith(WRITE_INSTRUCTION))
+        }
+
+    private val photos = (1..3).map { event(20 + it, 20, tags = arrayOf(arrayOf("imeta", "url https://ex.example/$it.jpg", "m image/jpeg"))) }
+
+    private fun relayWithPhotos() =
+        ScriptedRelay(
+            ranked = {
+                when {
+                    it.kinds == listOf(1) -> listOf(note)
+                    it.kinds.orEmpty().contains(20) -> photos
+                    else -> emptyList()
+                }
+            },
+            anonymous = { if (it.kinds == listOf(1)) listOf(note, event(2)) else emptyList() },
+        )
+
+    private fun saw(
+        images: List<ChatImage>,
+        fit: Int,
+    ) = "{\"pictures\": [" + images.joinToString { "{\"id\": \"${it.label.substringBefore(':')}\", \"fit\": ${it.url.contains("/$fit.")}, \"shows\": \"a lake\"}" } + "]}"
+
+    @Test
+    fun thePageIsToldWhichPictureGoesOnTopAfterTheModelSawThem() =
+        runBlocking {
+            val calls = mutableListOf<WriteCall>()
+            val result = press(relayWithPhotos(), mutableListOf(goodPage), calls, look = { saw(it, fit = 2) }).print(OBSERVER, "Alice")
+            assertEquals(listOf(WriteCall.Purpose.PLAN, WriteCall.Purpose.LOOK, WriteCall.Purpose.PAGE), calls.map { it.purpose })
+            assertEquals(
+                3,
+                calls[1]
+                    .messages
+                    .single()
+                    .images
+                    ?.size,
+            )
+            assertTrue(calls[2].messages[1].content.contains(" goes at the top of the page, on its own: it belongs to no story. It shows: a lake"))
+            assertEquals(170L, assertIs<PrintResult.Printed>(result).usage?.total)
+        }
+
+    @Test
+    fun aRefusedLookIsAskedOnePictureAtATimeAndNeverEndsThePrint() =
+        runBlocking {
+            val calls = mutableListOf<WriteCall>()
+            val result =
+                press(relayWithPhotos(), mutableListOf(goodPage), calls, look = {
+                    if (it.size > 1 || it.single().url.contains("/1.")) throw WriterException(WriterFailure.HTTP, 400)
+                    saw(it, fit = 3)
+                }).print(OBSERVER, "Alice")
+            assertIs<PrintResult.Printed>(result)
+            assertEquals(4, calls.count { it.purpose == WriteCall.Purpose.LOOK })
+            assertTrue(
+                calls
+                    .last()
+                    .messages[1]
+                    .content
+                    .contains("goes at the top"),
+            )
+
+            val blind = mutableListOf<WriteCall>()
+            assertIs<PrintResult.Printed>(press(relayWithPhotos(), mutableListOf(goodPage), blind, look = { throw WriterException(WriterFailure.HTTP, 400) }).print(OBSERVER, "Alice"))
+            // All together, then two alone: a model that can't see.
+            assertEquals(3, blind.count { it.purpose == WriteCall.Purpose.LOOK })
+            assertFalse(
+                blind
+                    .last()
+                    .messages[1]
+                    .content
+                    .contains("were looked at"),
+            )
         }
 
     @Test

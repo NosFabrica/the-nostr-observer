@@ -24,6 +24,7 @@ import com.nosfabrica.observer.frontpage.Fixtures.ALICE
 import com.nosfabrica.observer.frontpage.Fixtures.OBSERVER
 import com.nosfabrica.observer.frontpage.Fixtures.event
 import com.nosfabrica.observer.frontpage.Fixtures.id
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -78,9 +79,40 @@ class CorpusTest {
     }
 
     @Test
+    fun articlesAndListingsHaveTheirCoversFirstAFewOfEachAndNoneOfAThingSold() {
+        fun cover(
+            n: Int,
+            kind: Int,
+            vararg more: Array<String>,
+        ) = event(n, kind, tags = arrayOf(arrayOf("title", "Cover $n"), arrayOf("image", "https://img.example/$n.jpg"), *more))
+        val desks =
+            mapOf(
+                "notes" to listOf(event(1, tags = arrayOf(arrayOf("imeta", "url https://img.example/a.jpg", "m image/jpeg")))),
+                "articles" to (11..24).map { cover(it, 30023) },
+                "classifieds" to listOf(cover(31, 30402, arrayOf("status", "sold")), cover(32, 30402, arrayOf("status", "active"))),
+            )
+        val art = shortlist(desks, emptyMap())
+        assertEquals((11..16).map { id(it) } + id(32) + id(1), art.map { it.eventId })
+        assertEquals("Cover 11", art[0].alt)
+    }
+
+    @Test
+    fun photoPostsComeBeforeNotesTheMostAnsweredFirstAndTwoPicturesAtMostFromOnePost() {
+        fun pictures(
+            n: Int,
+            kind: Int,
+            count: Int,
+        ) = event(n, kind, tags = Array(count) { arrayOf("imeta", "url https://img.example/$n-$it.jpg", "m image/jpeg") })
+        val desks = mapOf("notes" to listOf(pictures(1, 1, 1), pictures(2, 1, 4)), "pictures" to listOf(pictures(3, 20, 1), pictures(4, 20, 1)))
+        val responses = mapOf(id(2) to Responses(9), id(1) to Responses(3), id(4) to Responses(2), id(3) to Responses(1))
+        val art = shortlist(desks, emptyMap(), responses = responses)
+        assertEquals(listOf(id(4), id(3), id(2), id(2), id(1)), art.map { it.eventId })
+    }
+
+    @Test
     fun fitTrimsTheBiggestDeskButKeepsItsFloorAndSaysSo() {
-        val notes = (1..400).map { event(it, content = "x".repeat(700)) }
-        val articles = (401..450).map { event(it, 30023, content = "y".repeat(400)) }
+        val notes = (1..600).map { event(it, content = "x".repeat(700)) }
+        val articles = (601..650).map { event(it, 30023, content = "y".repeat(400)) }
         val fitted = fit(mapOf("notes" to notes, "articles" to articles), budget = 100_000)
         assertTrue(fitted.kept.getValue("notes").size >= 300)
         assertTrue(fitted.trimmed.isNotEmpty())
@@ -102,6 +134,141 @@ class CorpusTest {
         assertTrue(text.contains("  title: Relay hour"))
         assertTrue(text.contains("- [${id(8)}] kind 1 · Alice Moreira · 2026-11-09"))
         assertFalse(text.contains("Art shortlist"))
+    }
+
+    private val longText = "A post with something in it, said at enough length that it would stand up in a newspaper column....."
+
+    @Test
+    fun shortRepliesAreDroppedAndShortPostsKept() {
+        fun reply(
+            n: Int,
+            text: String,
+            vararg tags: Array<String>,
+        ) = event(n, content = text, pubkey = id(1000 + n), tags = arrayOf(*tags))
+        val picked =
+            selectNotes(
+                listOf(
+                    reply(1, "GM"),
+                    reply(2, "Haha", arrayOf("e", id(90), "", "root")),
+                    reply(3, "nostr:nevent1${"q".repeat(120)} https://img.example/${"x".repeat(120)}.jpg", arrayOf("e", id(90))),
+                    reply(4, longText, arrayOf("e", id(90), "", "reply")),
+                    reply(5, "This one.", arrayOf("q", id(91)), arrayOf("e", id(91))),
+                    reply(6, "See this", arrayOf("e", id(92), "", "mention")),
+                    reply(7, "中継サーバーが止まった理由は電源ではなく設定の誤りだったと運営者が説明しています", arrayOf("e", id(90))),
+                ),
+            )
+        assertEquals(listOf(1, 4, 5, 6, 7).map(::id), picked.kept.map { it.id })
+        assertEquals(2, picked.shortReplies)
+        assertEquals(7, picked.read.size)
+    }
+
+    @Test
+    fun aResponseIsCountedByWhoItIsFromOnceEachAndNeverTheAuthor() {
+        val post = event(1, content = longText)
+        val article = event(2, 30023, content = longText, tags = arrayOf(arrayOf("d", "a")))
+        val quiet = event(3, content = longText)
+
+        fun said(
+            n: Int,
+            kind: Int,
+            who: String,
+            vararg tags: Array<String>,
+        ) = event(100 + n, kind, content = "", pubkey = who, tags = arrayOf(*tags))
+        val counts =
+            countResponses(
+                listOf(post, article, quiet),
+                listOf(
+                    said(1, 7, id(11), arrayOf("e", post.id)),
+                    said(2, 1, id(11), arrayOf("e", post.id, "", "root")),
+                    said(3, 6, id(12), arrayOf("e", post.id)),
+                    said(4, 1, id(13), arrayOf("q", post.id)),
+                    said(5, 9735, id(99), arrayOf("e", post.id), arrayOf("P", id(14))),
+                    said(6, 9735, id(99), arrayOf("e", post.id), arrayOf("description", "{\"pubkey\":\"${id(15)}\"}")),
+                    said(7, 7, post.pubKey, arrayOf("e", post.id), arrayOf("e", quiet.id)),
+                    said(8, 1111, id(11), arrayOf("a", "30023:${article.pubKey}:a")),
+                ),
+            )
+        assertEquals(mapOf(post.id to Responses(5, 1, 2, 1, 2), article.id to Responses(1, replied = 1)), counts)
+    }
+
+    @Test
+    fun aNoteNobodyRespondedToIsDroppedAndTheMostDiscussedComeFirst() {
+        val ranked = (1..4).map { event(it, content = longText, pubkey = id(50 + it)) }
+        val picked = selectNotes(ranked, mapOf(id(2) to Responses(1), id(3) to Responses(9), id(4) to Responses(1)))
+        assertEquals(listOf(3, 2, 4).map(::id), picked.kept.map { it.id })
+        assertEquals(1, picked.noResponse)
+    }
+
+    @Test
+    fun theBestStraightAnswersArePrintedUnderTheirPost() {
+        val post = event(1, content = longText)
+        val to = arrayOf("e", post.id, "", "root")
+
+        fun said(
+            n: Int,
+            who: String,
+            text: String = longText,
+            vararg more: Array<String>,
+        ) = event(n, content = text, pubkey = who, tags = arrayOf(to, *more))
+        val answers =
+            pickAnswers(
+                listOf(post),
+                listOf(
+                    said(9, id(60), "GM"),
+                    said(10, id(61)),
+                    said(11, id(62), longText, arrayOf("e", id(10), "", "reply")),
+                    said(12, post.pubKey),
+                    said(13, OBSERVER),
+                    said(14, id(63)),
+                    said(15, id(64)),
+                    said(16, id(65)),
+                ),
+                OBSERVER,
+                setOf(id(14)),
+            )
+        assertEquals(listOf(10, 15, 16).map(::id), answers.map { it.id })
+
+        fun printed(notes: List<Event>) =
+            digest(
+                assemble(OBSERVER, "r", 20, 0, 1, mapOf("notes" to notes, ANSWERS_DESK to answers), emptyList(), emptyMap(), responses = mapOf(post.id to Responses(2, replied = 2, reacted = 1))),
+            )
+        assertTrue(printed(listOf(post)).contains("  response: 2 people (2 replied, 1 reacted)"))
+        assertTrue(printed(listOf(post)).contains("  answer [${id(10)}] "))
+        // An answer goes with its post.
+        assertFalse(printed(emptyList()).contains("  answer ["))
+    }
+
+    @Test
+    fun onePersonHasTheirBestRankedFive() {
+        val ranked = (1..8).map { event(it, content = longText) }
+        val picked = selectNotes(ranked)
+        assertEquals(ranked.take(NOTES_PER_AUTHOR), picked.kept)
+        assertEquals(3, picked.overLimit)
+    }
+
+    @Test
+    fun aShortNoteIsPrintedWithWhatItAnswersAndNoIdToCite() {
+        val parent = event(90, content = "nostr:npub1qqqq Is the relay down\nfor anyone else?")
+        val own = event(2, content = longText, pubkey = Fixtures.BOB)
+        val picked =
+            selectNotes(
+                listOf(
+                    event(1, content = longText, tags = arrayOf(arrayOf("e", parent.id, "", "reply"))),
+                    own,
+                    event(3, content = longText, tags = arrayOf(arrayOf("e", own.id, "", "root"))),
+                    event(4, content = "GM", tags = arrayOf(arrayOf("e", own.id))),
+                ),
+            )
+        val corpus =
+            assemble(OBSERVER, "r", 20, 0, 1, mapOf("notes" to picked.kept), listOf(event(4)), mapOf(ALICE to Profile("Alice Moreira", null)), context = mapOf(parent.id to parent), picked = picked)
+        // The lens is measured on every note read, not on what was picked.
+        assertEquals(1, corpus.overlap)
+        assertFalse(corpus.events.any { it.id == parent.id })
+        val text = digest(corpus)
+        assertTrue(text.contains("  replying to Alice Moreira: Is the relay down for anyone else?"))
+        assertFalse(text.contains(parent.id))
+        assertTrue(text.contains("  replying to [${own.id}], in this digest"))
+        assertTrue(text.contains("Picked from the 4 best-ranked: left out are 1 very short replies"))
     }
 
     @Test

@@ -134,12 +134,12 @@ test('the digest is bounded, and says what it held back', async () => {
   const mk = (n, kind, len) => Array.from({ length: n }, (_, i) => ({
     id: String(i).padStart(64, '0'), pubkey: 'aa'.repeat(32), kind, created_at: 1_786_900_000, content: 'x'.repeat(len), tags: [],
   }))
-  const desks = { notes: mk(400, 1, 280), articles: mk(100, 30023, 5000), calendar: mk(100, 31923, 300) }
+  const desks = { notes: mk(600, 1, 400), articles: mk(100, 30023, 5000), calendar: mk(100, 31923, 300) }
   const { kept, trimmed } = fit(desks)
 
   assert.ok(Object.keys(trimmed).length > 0, 'a busy window should be trimmed')
   assert.ok(kept.notes.length >= 300, `notes must keep their floor, kept ${kept.notes.length}`)
-  assert.ok(kept.articles.length < 100, 'long-form gives way before the notes do')
+  assert.ok(kept.articles.length < 100, 'long-form gives way once the notes are at their floor')
 
   const text = digest({ observerNpub: 'n', relay: 'r', floor: 20, since: 0, until: 1, code: 'A', desks, control: [], overlap: 0, profiles: {}, art: [] })
   // NO SILENT CAPS: a digest that quietly drops half the long-form reads as a
@@ -154,4 +154,153 @@ test('a quiet day is never trimmed', async () => {
   const { fit } = await import('../scripts/corpus.mjs')
   const quiet = { notes: Array.from({ length: 30 }, (_, i) => ({ id: String(i).padStart(64, '0'), pubkey: 'a', content: 'short', tags: [] })) }
   assert.deepEqual(fit(quiet).trimmed, {})
+})
+
+// --- which notes the writer reads --------------------------------------------
+
+const hex = (n) => n.toString(16).padStart(64, '0')
+const long = 'A post with something in it, said at enough length that it would stand up in a newspaper column by itself.'
+
+test('short replies are dropped, short posts of their own are kept', async () => {
+  const { selectNotes } = await import('../scripts/corpus.mjs')
+  const note = (n, content, tags = []) => ({ id: hex(n), pubkey: hex(1000 + n), kind: 1, created_at: 1, content, tags })
+  const { kept, picked } = selectNotes([
+    note(1, 'GM'),
+    note(2, 'Haha 💯', [['e', hex(90), '', 'root']]),
+    note(3, `nostr:nevent1${'q'.repeat(120)} https://img.example/${'x'.repeat(120)}.jpg`, [['e', hex(90)]]),
+    note(4, long, [['e', hex(90), '', 'reply']]),
+    note(5, 'This one.', [['q', hex(91)], ['e', hex(91)]]),
+    note(6, 'See this', [['e', hex(92), '', 'mention']]),
+    note(7, '中継サーバーが止まった理由は電源ではなく設定の誤りだったと運営者が説明しています', [['e', hex(90)]]),
+  ])
+  assert.deepEqual(kept.map((e) => e.id), [1, 4, 5, 6, 7].map(hex))
+  assert.deepEqual(picked, { read: 7, shortReplies: 2, noResponse: 0, overLimit: 0 })
+})
+
+test('one person has at most their five best-ranked notes', async () => {
+  const { selectNotes, NOTES_PER_AUTHOR } = await import('../scripts/corpus.mjs')
+  const ranked = Array.from({ length: 8 }, (_, i) => ({ id: hex(i + 1), pubkey: SOMEBODY, kind: 1, created_at: i, content: long, tags: [] }))
+  const { kept, picked } = selectNotes(ranked)
+  assert.deepEqual(kept, ranked.slice(0, NOTES_PER_AUTHOR))
+  assert.equal(picked.overLimit, 3)
+})
+
+test('a response is counted by who it is from, once each, and never the author', async () => {
+  const { countResponses } = await import('../scripts/corpus.mjs')
+  const post = { id: hex(1), pubkey: SOMEBODY, kind: 1, created_at: 1, content: long, tags: [] }
+  const article = { id: hex(2), pubkey: SOMEBODY, kind: 30023, created_at: 1, content: long, tags: [['d', 'a']] }
+  const quiet = { id: hex(3), pubkey: SOMEBODY, kind: 1, created_at: 1, content: long, tags: [] }
+  const said = (n, kind, who, tags) => ({ id: hex(100 + n), pubkey: who, kind, created_at: 2, content: '', tags })
+  const counts = countResponses([post, article, quiet], [
+    said(1, 7, hex(11), [['e', post.id]]),
+    said(2, 1, hex(11), [['e', post.id, '', 'root']]),
+    said(3, 6, hex(12), [['e', post.id]]),
+    said(4, 1, hex(13), [['q', post.id]]),
+    said(5, 9735, hex(99), [['e', post.id], ['P', hex(14)]]),
+    said(6, 9735, hex(99), [['e', post.id], ['description', JSON.stringify({ pubkey: hex(15) })]]),
+    said(7, 7, SOMEBODY, [['e', post.id], ['e', quiet.id]]),
+    said(8, 1111, hex(11), [['a', `30023:${SOMEBODY}:a`]]),
+  ])
+  assert.deepEqual(counts, {
+    [post.id]: { people: 5, replied: 1, shared: 2, reacted: 1, zapped: 2 },
+    [article.id]: { people: 1, replied: 1, shared: 0, reacted: 0, zapped: 0 },
+  })
+})
+
+test('a note nobody responded to is dropped, and the most discussed come first', async () => {
+  const { selectNotes } = await import('../scripts/corpus.mjs')
+  const ranked = [1, 2, 3, 4].map((n) => ({ id: hex(n), pubkey: hex(50 + n), kind: 1, created_at: 1, content: long, tags: [] }))
+  const { kept, picked } = selectNotes(ranked, { [hex(2)]: { people: 1 }, [hex(3)]: { people: 9 }, [hex(4)]: { people: 1 } })
+  assert.deepEqual(kept.map((e) => e.id), [3, 2, 4].map(hex))
+  assert.equal(picked.noResponse, 1)
+})
+
+test('the best straight answers are printed under their post, and can be cited', async () => {
+  const { pickAnswers, digest } = await import('../scripts/corpus.mjs')
+  const post = { id: hex(1), pubkey: SOMEBODY, kind: 1, created_at: 1, content: long, tags: [] }
+  const said = (n, who, tags, content = long) => ({ id: hex(n), pubkey: who, kind: 1, created_at: 2, content, tags })
+  const to = [['e', post.id, '', 'root']]
+  const deeper = [['e', post.id, '', 'root'], ['e', hex(10), '', 'reply']]
+  const answers = pickAnswers([post], [
+    said(9, hex(60), to, 'GM'), said(10, hex(61), to), said(11, hex(62), deeper), said(12, SOMEBODY, to),
+    said(13, OBSERVER, to), said(14, hex(63), to), said(15, hex(64), to), said(16, hex(65), to),
+  ], OBSERVER, new Set([hex(14)]))
+  assert.deepEqual(answers.map((e) => e.id), [10, 15, 16].map(hex))
+  const corpus = { observerNpub: 'npub1x', since: 0, until: 86_400, relay: 'wss://r', floor: 20, code: 'ABCDEF', control: [], overlap: 0, art: [], profiles: {}, desks: { notes: [post], answers }, responses: { [post.id]: { people: 2, replied: 2, shared: 0, reacted: 1, zapped: 0 } } }
+  const text = digest(corpus)
+  assert.match(text, /  response: 2 people \(2 replied, 1 reacted\)/)
+  assert.ok(text.includes(`  answer [${hex(10)}] `))
+  assert.ok(!digest({ ...corpus, desks: { notes: [], answers } }).includes('  answer ['), 'an answer goes with its post')
+})
+
+test('responses that cannot be read drop nothing', async () => {
+  const { pull, digest } = await import('../scripts/corpus.mjs')
+  const { closeAll } = await import('../scripts/nostr.mjs')
+  const { fakeRelay, event } = await import('./fakerelay.mjs')
+  const own = event(hex(2), { pubkey: hex(7), content: long })
+  const relay = await fakeRelay((filters, sub) => {
+    const f = filters[0]
+    if (f['#e']) return [['CLOSED', sub, 'error: busy']]
+    return [...(f.kinds.includes(1) && !f['#q'] ? [['EVENT', sub, own]] : []), ['EOSE', sub]]
+  })
+  try {
+    const corpus = await pull({ relay: relay.url, observerHex: OBSERVER, until: 1_786_900_100 })
+    assert.deepEqual(corpus.desks.notes.map((e) => e.id), [own.id])
+    assert.equal(corpus.responses, null)
+    assert.match(digest(corpus), /could not be read/)
+    assert.ok(!digest(corpus).includes('  response:'))
+  } finally { closeAll(); await relay.close() }
+})
+
+test('a short reply is printed with the post it answers, which stays out of the corpus', async () => {
+  const { pull, digest } = await import('../scripts/corpus.mjs')
+  const { closeAll } = await import('../scripts/nostr.mjs')
+  const { fakeRelay, event } = await import('./fakerelay.mjs')
+  const asked = []
+  const parent = event(hex(90), { pubkey: SOMEBODY, content: 'nostr:npub1qqqq Is the relay down\nfor anyone else?' })
+  const reply = event(hex(1), { pubkey: SOMEBODY, content: long, tags: [['e', parent.id, '', 'reply']] })
+  const own = event(hex(2), { pubkey: hex(7), content: long })
+  const answer = event(hex(3), { pubkey: hex(8), content: long, tags: [['e', own.id, '', 'root']] })
+  const gm = event(hex(4), { pubkey: hex(9), content: 'GM', tags: [['e', own.id]] })
+  const likes = [reply, own, answer].map((e, i) => event(hex(20 + i), { kind: 7, pubkey: hex(30), content: '+', tags: [['e', e.id]] }))
+  const relay = await fakeRelay((filters, sub) => {
+    const f = filters[0]
+    asked.push(f)
+    const list = f.ids ? [parent] : f['#e'] ? likes : f['#q'] || f['#a'] ? [] : f.kinds.includes(1) ? [reply, own, answer, gm] : []
+    return [...list.map((e) => ['EVENT', sub, e]), ['EOSE', sub]]
+  })
+  try {
+    const corpus = await pull({ relay: relay.url, observerHex: OBSERVER, until: 1_786_900_100 })
+    const byId = asked.filter((f) => f.ids)
+    assert.equal(byId.length, 1)
+    assert.deepEqual(byId[0].ids, [parent.id], 'a post already in the corpus is not asked for')
+    assert.match(byId[0].search, new RegExp(`^observer:${OBSERVER} filter:rank:gte:20$`))
+    assert.deepEqual(corpus.desks.notes.map((e) => e.id), [reply.id, own.id, answer.id])
+    assert.deepEqual(corpus.read, { events: 8, voices: 5 }, 'everything read counts, kept or not: four notes, three reactions, one parent')
+    assert.match(digest(corpus), /The day: 3 of 8 events/)
+    assert.equal(corpus.overlap, 4, 'the lens is measured on every note read, not on what was picked')
+    const text = digest(corpus)
+    assert.match(text, /  replying to npub1\S+: Is the relay down for anyone else\?/)
+    assert.ok(text.includes(`  replying to [${own.id}], in this digest`))
+    assert.ok(!text.includes(`[${parent.id}]`), 'no id to cite')
+    assert.match(text, /Picked from the 4 best-ranked: left out are 1 very short replies, 0 posts nobody responded to/)
+    assert.ok(!Object.values(corpus.desks).flat().some((e) => e.id === parent.id))
+  } finally { closeAll(); await relay.close() }
+})
+
+test('articles and listings have their covers on the shortlist, a few of each, none of a thing sold', () => {
+  const cover = (id, ...more) => ({ id, pubkey: 'a'.repeat(64), kind: 30023, content: '', tags: [['title', id], ['image', `https://ex.example/${id}.jpg`], ...more] })
+  const art = shortlist({
+    articles: Array.from({ length: 14 }, (_, i) => cover(`a${i}`)),
+    classifieds: [cover('c1', ['status', 'sold']), cover('c2', ['status', 'active'])],
+  }, {})
+  assert.deepEqual(art.map((a) => a.eventId), [...Array.from({ length: 6 }, (_, i) => `a${i}`), 'c2'])
+  assert.equal(art[6].desk, 'classifieds')
+})
+
+test('photo posts come before notes, the most answered first, two pictures at most from one post', () => {
+  const pics = (id, count) => ({ id, pubkey: 'a'.repeat(64), kind: 1, content: '', tags: Array.from({ length: count }, (_, i) => ['imeta', `url https://ex.example/${id}-${i}.jpg`, 'm image/jpeg']) })
+  const responses = { n1: { people: 3 }, n2: { people: 9 }, p1: { people: 1 }, p2: { people: 2 } }
+  const art = shortlist({ notes: [pics('n1', 1), pics('n2', 4)], pictures: [pics('p1', 1), pics('p2', 1)] }, {}, undefined, responses)
+  assert.deepEqual(art.map((a) => a.eventId), ['p2', 'p1', 'n2', 'n2', 'n1'])
 })
