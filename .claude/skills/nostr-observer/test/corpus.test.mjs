@@ -287,3 +287,13 @@ test('a short reply is printed with the post it answers, which stays out of the 
     assert.ok(!Object.values(corpus.desks).flat().some((e) => e.id === parent.id))
   } finally { closeAll(); await relay.close() }
 })
+
+test('articles and listings have their covers on the shortlist, a few of each, none of a thing sold', () => {
+  const cover = (id, ...more) => ({ id, pubkey: 'a'.repeat(64), kind: 30023, content: '', tags: [['title', id], ['image', `https://ex.example/${id}.jpg`], ...more] })
+  const art = shortlist({
+    articles: Array.from({ length: 14 }, (_, i) => cover(`a${i}`)),
+    classifieds: [cover('c1', ['status', 'sold']), cover('c2', ['status', 'active'])],
+  }, {})
+  assert.deepEqual(art.map((a) => a.eventId), [...Array.from({ length: 12 }, (_, i) => `a${i}`), 'c2'])
+  assert.equal(art[12].desk, 'classifieds')
+})

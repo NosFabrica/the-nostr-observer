@@ -517,10 +517,13 @@ export function shortlist (byDesk, profiles, max = 40) {
   // fill the shortlist before the recipes are reached. A recipe rarely carries
   // `imeta`: its picture is the NIP-23 `image` tag, or the first image in the
   // markdown.
-  for (const event of byDesk.kitchen || []) {
+  // Then a few covers of articles and of things for sale, found the same way.
+  const covers = [['kitchen', max], ['articles', 12], ['classifieds', 6]].flatMap(([key, most]) =>
+    (byDesk[key] || []).filter((e) => recipeImage(e) && (tagValue(e, 'status') || '').toLowerCase() !== 'sold').slice(0, most).map((event) => ({ key, event })))
+  for (const { key, event } of covers) {
     if (art.length >= max) return art
     const url = recipeImage(event)
-    if (!url || seen.has(url)) continue
+    if (seen.has(url)) continue
     seen.add(url)
     art.push({
       id: `art-${art.length + 1}`,
@@ -532,7 +535,7 @@ export function shortlist (byDesk, profiles, max = 40) {
       eventId: event.id,
       pubkey: event.pubkey,
       byline: byline(event),
-      desk: 'kitchen',
+      desk: key,
       caption: (tagValue(event, 'title') || (event.content || '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim()).slice(0, 160),
     })
   }
@@ -753,7 +756,7 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
     p('"response" is how many different people in the reader\'s web of trust answered,')
     p('shared, reacted to or zapped a post. "answer" lines are what some of them said:')
     p('report and cite those like any post, by their own id. A post with "none yet" is not a')
-    p('story: it may run only as a line in a listing, such as Long Reads.')
+    p('story: it may run only in Long Reads or as a line in a listing.')
     p('')
   }
 

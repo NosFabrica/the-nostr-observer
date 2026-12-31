@@ -110,8 +110,9 @@ Then read `editions/digest.md`. It gives you fifteen desks, the art shortlist, a
 **Instrument** — the same window read with no lens at all, and how much of it
 overlaps the ranked notes. A low overlap is the product working.
 
-`editions/corpus.json` holds the untrimmed record. You do not need to read it; the
-validator does.
+`editions/corpus.json` holds the untrimmed record. The
+validator reads it. You need it for one thing: the full text of an article
+(`desks.articles`) you mean to show in Long Reads.
 
 **The Kitchen bends the window.** It is the one desk that reads 30 days back
 instead of 24 hours, because Nostr has only a couple of dozen community recipes
