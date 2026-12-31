@@ -304,3 +304,73 @@ test('photo posts come before notes, the most answered first, two pictures at mo
   const art = shortlist({ notes: [pics('n1', 1), pics('n2', 4)], pictures: [pics('p1', 1), pics('p2', 1)] }, {}, undefined, responses)
   assert.deepEqual(art.map((a) => a.eventId), ['p2', 'p1', 'n2', 'n2', 'n1'])
 })
+
+test('a zap counts only from somebody known and trusted', async () => {
+  const { countResponses, payersToCheck } = await import('../scripts/corpus.mjs')
+  const post = { id: hex(1), pubkey: SOMEBODY, kind: 1, created_at: 1, content: long, tags: [] }
+  const [friend, stranger] = [hex(4), hex(5)]
+  const zap = (n, pubkey, ...tags) => ({ id: hex(100 + n), pubkey: hex(99), kind: 9735, created_at: 2, content: '', tags: [['e', post.id.toUpperCase()], ['description', JSON.stringify({ pubkey, tags })]] })
+  const zaps = [zap(1, friend), zap(2, stranger), zap(3, hex(6), ['anon']), zap(4, hex(7), ['anon', 'x']), zap(5, 'junk')]
+  assert.deepEqual([...payersToCheck(zaps)], [friend, stranger])
+  assert.deepEqual([...payersToCheck(zaps, new Set([friend]))], [stranger])
+  assert.equal(countResponses([post], zaps, new Set([stranger]))[post.id].people, 1)
+  assert.equal(countResponses([post], zaps)[post.id].zapped, 2)
+  assert.deepEqual(countResponses([post], zaps.slice(2)), {})
+})
+
+test('a comment on an article is shown under it by its address', async () => {
+  const { pickAnswers, fit } = await import('../scripts/corpus.mjs')
+  const article = { id: hex(1), pubkey: SOMEBODY, kind: 30023, created_at: 1, content: long, tags: [['d', 'a']] }
+  const said = (n, ...tags) => ({ id: hex(n), pubkey: hex(50 + n), kind: 1111, created_at: 2, content: long, tags: [['a', `30023:${SOMEBODY}:a`], ...tags] })
+  const comments = [said(2, ['k', '30023']), said(3, ['e', hex(77)], ['k', '30023']), said(4, ['e', hex(2)], ['k', '1111'])]
+  const answers = pickAnswers([article], comments, OBSERVER, new Set([article.id]))
+  assert.deepEqual(answers.map((e) => e.id), [2, 3].map(hex), 'one on an earlier version is, one on a comment is not')
+  assert.deepEqual(fit({ articles: [article], answers }).kept.answers, answers)
+})
+
+test('answers give way so the digest stays in its budget', async () => {
+  const { fit } = await import('../scripts/corpus.mjs')
+  const post = (n, tags = []) => ({ id: hex(n), pubkey: SOMEBODY, kind: 1, created_at: 1, content: 'x'.repeat(400), tags })
+  const notes = Array.from({ length: 350 }, (_, i) => post(i + 1))
+  const answers = Array.from({ length: 900 }, (_, i) => post(1001 + i, [['e', hex(1 + (i % 350))]]))
+  const { kept, trimmed, size } = fit({ notes, answers }, 260_000)
+  assert.ok(size <= 260_000)
+  assert.ok(kept.notes.length >= 300)
+  assert.equal(kept.answers[0], answers[0], 'the best-ranked stay')
+  assert.equal(trimmed.answers, 900 - kept.answers.length)
+})
+
+test('a picture in the text stands in for a cover that cannot be shown, and nothing sold is on the shortlist', () => {
+  const article = { id: 'a', pubkey: SOMEBODY, kind: 30023, content: '![c](https://ex.example/c.jpg)', tags: [['image', 'http://ex.example/h.jpg']] }
+  const sold = { id: 'b', pubkey: SOMEBODY, kind: 30402, content: '', tags: [['status', 'sold'], ['imeta', 'url https://ex.example/s.jpg', 'm image/jpeg']] }
+  assert.deepEqual(shortlist({ articles: [article], classifieds: [sold] }, {}).map((a) => a.url), ['https://ex.example/c.jpg'])
+})
+
+test('a failed read of what was said of articles leaves the notes picked by theirs, and who paid a zap is ranked', async () => {
+  const { pull, digest } = await import('../scripts/corpus.mjs')
+  const { closeAll } = await import('../scripts/nostr.mjs')
+  const { fakeRelay, event } = await import('./fakerelay.mjs')
+  const [friend, stranger] = [hex(41), hex(42)]
+  const [quiet, zapped, bought] = [1, 2, 3].map((n) => event(hex(n), { pubkey: hex(10 + n), content: long }))
+  const article = event(hex(4), { kind: 30023, pubkey: hex(14), content: long, tags: [['d', 'a']] })
+  const zap = (n, post, payer) => event(hex(n), { kind: 9735, pubkey: hex(99), content: '', tags: [['e', post.id], ['P', payer]] })
+  const asked = []
+  let busy = true
+  const relay = await fakeRelay((filters, sub) => {
+    const f = filters[0]
+    asked.push(f)
+    if (f['#a']) return [['CLOSED', sub, 'error: busy']]
+    if (f['#e'] && busy) { busy = false; return [['CLOSED', sub, 'error: busy']] }
+    const list = f['#e'] ? [zap(20, zapped, friend), zap(21, bought, stranger)]
+      : f.kinds.includes(0) ? (f.search.startsWith('observer:') ? [event(hex(30), { kind: 0, pubkey: friend, content: '{}' })] : [])
+        : f['#q'] || f['#t'] ? [] : f.kinds.includes(1) ? [quiet, zapped, bought] : f.kinds.includes(30023) ? [article] : []
+    return [...list.map((e) => ['EVENT', sub, e]), ['EOSE', sub]]
+  })
+  try {
+    const corpus = await pull({ relay: relay.url, observerHex: OBSERVER, until: 1_786_900_100 })
+    assert.equal(asked.filter((f) => f['#e']).length, 2, 'asked once more')
+    assert.deepEqual(corpus.desks.notes.map((e) => e.id), [zapped.id])
+    assert.deepEqual(corpus.desks.articles.map((e) => e.id), [article.id])
+    assert.match(digest(corpus), /response: couldn't be read/)
+  } finally { closeAll(); await relay.close() }
+})

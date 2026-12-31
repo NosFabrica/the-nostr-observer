@@ -87,7 +87,8 @@ private val JSON = "application/json".toMediaType()
  * ([onEvent]: sent, first byte, reasoning, text); non-streamed when the provider refuses a stream,
  * said with [WriterEvent.AllAtOnce] before the whole answer comes. [maxTokens] and [effort] go
  * out as [chatRequestBody] maps them; a provider that refuses the request outright (400 or 422)
- * while it carries them is asked once more without them, as before they existed.
+ * while it carries them is asked once more without them, as before they existed. A call with
+ * pictures is sent once: what is refused there is a picture, which the caller asks about apart.
  * @throws WriterException
  */
 suspend fun IRoleBasedHttpClientBuilder.chatComplete(
@@ -109,6 +110,7 @@ suspend fun IRoleBasedHttpClientBuilder.chatComplete(
             val body = if (plain) chatRequestBody(key.url, model, messages, stream) else chatRequestBody(key.url, model, messages, stream, maxTokens, effort)
             post(body.toRequestBody(JSON)).auth(key)
         }
+        val pictures = messages.any { it.images != null }
         // What a provider might refuse that the request before them didn't carry.
         val extras = (maxTokens != null && !isAnthropic(key.url)) || effort != WritingEffort.STANDARD
 
@@ -126,7 +128,7 @@ suspend fun IRoleBasedHttpClientBuilder.chatComplete(
                         return@withContext readCompletion(response.body.string()).also { onEvent(WriterEvent.Text(it.text, it.text.length)) }
                     }
                     // A provider that refuses streaming says so with one of these; try once without.
-                    response.code !in setOf(400, 415, 422) -> throw failure(response)
+                    pictures || response.code !in setOf(400, 415, 422) -> throw failure(response)
                 }
             }
             onEvent(WriterEvent.Sent(streaming = false))
