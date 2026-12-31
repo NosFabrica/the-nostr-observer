@@ -23,8 +23,10 @@
 #   ObserverPrefs.kt is only the data class (the `publish` param's reading, FrontPageParams.publishing,
 #   is in FrontPageEffort.kt); its SyncedSchedule.observerPrefs() reader is the app's schedule state.
 #   ObserverPublisher takes `forReader`, for a runner's site (to be upstreamed).
-#   More stories (2026-12-30, to be upstreamed): the notes and live desks' limits (Desks.kt), the
-#   digest budget and notes floor (Corpus.kt), EXPECTED_OUTPUT_TOKENS (Writer.kt), "How many
+#   More stories (2026-12-30) and better notes (2026-12-31), both also on Amethyst's branch
+#   claude/elegant-bardeen-yaewyf: once it merges they are no longer different. The notes and live
+#   desks' limits (Desks.kt), the digest budget and notes floor, selectNotes and the posts notes
+#   answer (Corpus.kt), the relay's order kept and those posts read (FrontPagePress.kt), EXPECTED_OUTPUT_TOKENS (Writer.kt), "How many
 #   stories" in EditorialBrief.kt and the story count in PLAN_INSTRUCTION (FrontPagePlan.kt).
 #   Platform.kt stands in for the bits of Amethyst's commons the engine imports.
 #   Routstr.kt is commons/routstr's RoutstrError.kt, RoutstrPricing.kt (the runner's balance

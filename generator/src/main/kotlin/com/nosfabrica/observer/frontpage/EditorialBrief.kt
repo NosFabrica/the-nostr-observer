@@ -27,7 +27,7 @@ package com.nosfabrica.observer.frontpage
  * journalism is the skill's editorial.md word for word; what this app does around it (two passes,
  * the inserted house stylesheet, continuity, the local clock, the check) is written in where it
  * applies. Brainstorm's client/src/lib/frontPage/editorial.md began as the same text and has its own
- * wording and hash since; "How many stories" is this repo's, to be upstreamed to Amethyst.
+ * wording and hash since; "How many stories" is on both, on Amethyst's branch claude/elegant-bardeen-yaewyf until it merges.
  * `EditorialBriefTest` pins this one's hash. Kept as a constant because commons has no resources.
  */
 internal const val EDITORIAL_BRIEF: String =

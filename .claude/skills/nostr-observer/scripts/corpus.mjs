@@ -87,9 +87,10 @@ export const DEFAULT_TRUST_FLOOR = 20
  * number this whole product exists to report — goes to ~100%.
  */
 export const DESKS = [
-  // 600, not more: measured 2026-12-30, notes alone fill any limit asked for
-  // (1,200 of 1,200). 400 to 600 took the desk from 136 authors to 195.
-  { key: 'notes', kinds: [1], label: 'Notes', limit: 600 },
+  // Read deep, then picked over: `selectNotes` drops the short replies and
+  // `fit` the lowest-ranked of the rest. Measured 2026-12-31: over half of the
+  // best 600 were replies, and the next 600 held as many substantial posts.
+  { key: 'notes', kinds: [1], label: 'Notes', limit: 1200 },
   { key: 'pictures', kinds: [20], label: 'Picture posts', limit: 60 },
   // A kind 30311 is replaceable and carries a `status`, so the record of a
   // finished stream sits in the window looking exactly like a running one.
@@ -281,6 +282,73 @@ export function belongs (desk, observerHex, events) {
   return events.filter((e) => (desk.keeps ? desk.keeps(e) : true) && e.pubkey !== observerHex)
 }
 
+// --- which notes -----------------------------------------------------------
+
+/** A reply with fewer bytes of its own words than this is left out: "GM", "Haha", "💯". */
+export const SHORT_REPLY_BYTES = 100
+
+/** The most notes one person has in the paper's reading: their best-ranked. */
+export const NOTES_PER_AUTHOR = 5
+
+/** A note with fewer characters of its own words than this is printed with the post it answers. */
+const NEEDS_CONTEXT_CHARS = 280
+
+/** How much of that post is printed. */
+const CONTEXT_CHARS = 200
+
+const HEX64 = /^[0-9a-f]{64}$/
+
+/** A note's own words: no links, no nostr: references. */
+function ownWords (event) {
+  return String(event.content || '').replace(/nostr:[0-9a-z]+|https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim()
+}
+
+/** The post `event` quotes (`q`), or null. */
+function quotedId (event) {
+  return tagsNamed(event, 'q').map((t) => String(t[1] || '').toLowerCase()).find((id) => HEX64.test(id)) ?? null
+}
+
+/**
+ * The post `event` replies to, or null: NIP-10's `reply`, else its `root`, else
+ * the last unmarked `e`. An `e` that only mentions or quotes is not a reply.
+ */
+export function repliesTo (event) {
+  const quoted = new Set(tagsNamed(event, 'q').map((t) => String(t[1] || '').toLowerCase()))
+  const tags = tagsNamed(event, 'e')
+    .map((t) => ({ id: String(t[1] || '').toLowerCase(), marker: t[3] }))
+    .filter((t) => HEX64.test(t.id) && t.marker !== 'mention' && !quoted.has(t.id))
+  return (tags.find((t) => t.marker === 'reply') || tags.find((t) => t.marker === 'root') || tags.at(-1))?.id ?? null
+}
+
+/**
+ * The notes worth the writer's reading, of `ranked` (best first): no short
+ * replies, and at most NOTES_PER_AUTHOR of anyone's. A short post of its own is
+ * kept. Bytes, not characters: 40 characters of Japanese is a sentence.
+ */
+export function selectNotes (ranked) {
+  const perAuthor = new Map()
+  const kept = []
+  let shortReplies = 0
+  let overLimit = 0
+  for (const event of ranked) {
+    if (repliesTo(event) && Buffer.byteLength(ownWords(event)) < SHORT_REPLY_BYTES) { shortReplies++; continue }
+    const count = perAuthor.get(event.pubkey) || 0
+    if (count >= NOTES_PER_AUTHOR) { overLimit++; continue }
+    perAuthor.set(event.pubkey, count + 1)
+    kept.push(event)
+  }
+  return { kept, picked: { read: ranked.length, shortReplies, overLimit } }
+}
+
+/** The post a short note answers or quotes, without which it may not make sense, or null. */
+export function contextOf (event) {
+  if (event.kind !== 1 || ownWords(event).length >= NEEDS_CONTEXT_CHARS) return null
+  const reply = repliesTo(event)
+  if (reply) return { id: reply, how: 'replying to' }
+  const quote = quotedId(event)
+  return quote ? { id: quote, how: 'quoting' } : null
+}
+
 // --- art -------------------------------------------------------------------
 
 const IMAGE_EXT = /\.(jpe?g|png|gif|webp|avif|bmp)(\?|$)/i
@@ -416,7 +484,7 @@ function when (ts) {
  * and opening say whether it is a story, and the whole text is in corpus.json
  * if it turns out to be.
  */
-const EXCERPT = { notes: 700, articles: 400, wiki: 300, classifieds: 300, files: 200, git: 200, apps: 200, kitchen: Infinity }
+const EXCERPT = { notes: 500, articles: 400, wiki: 300, classifieds: 300, files: 200, git: 200, apps: 200, kitchen: Infinity }
 const DEFAULT_EXCERPT = 500
 
 /**
@@ -454,6 +522,12 @@ function body (event, cap) {
   return text.slice(0, cap) + ' […truncated in this digest; the full text is in corpus.json]'
 }
 
+/** The start of a post's own words; empty for one that is only a picture or a link. */
+function snippet (event) {
+  const text = ownWords(event)
+  return text.length <= CONTEXT_CHARS ? text : text.slice(0, CONTEXT_CHARS) + ' […]'
+}
+
 /**
  * Fit the desks inside a character budget, biggest first.
  *
@@ -461,15 +535,20 @@ function body (event, cap) {
  * that quietly drops half the long-form reads as a quiet day for long-form —
  * and a thin, honest paper is supposed to mean a quiet day.
  */
-export function fit (desks, budget = DEFAULT_DIGEST_BUDGET) {
-  const cost = (key, events) => events.reduce((n, e) => n + Math.min((e.content || '').length, EXCERPT[key] ?? DEFAULT_EXCERPT) + 120, 0)
+export function fit (desks, budget = DEFAULT_DIGEST_BUDGET, context = {}) {
+  // A context line is its post's text and about 40 characters of "replying to …".
+  const around = (key, e) => {
+    const post = key === 'notes' ? context[contextOf(e)?.id] : null
+    return post ? Math.min((post.content || '').length, CONTEXT_CHARS) + 40 : 0
+  }
+  const cost = (key, events) => events.reduce((n, e) => n + Math.min((e.content || '').length, EXCERPT[key] ?? DEFAULT_EXCERPT) + 120 + around(key, e), 0)
   const kept = Object.fromEntries(Object.entries(desks).map(([k, v]) => [k, [...v]]))
   const trimmed = {}
   let total = Object.entries(kept).reduce((n, [k, v]) => n + cost(k, v), 0)
 
   while (total > budget) {
-    // The desk costing the most gives up its tail first: the desks are
-    // delivered newest-first, so what goes is the oldest of the biggest.
+    // The desk costing the most gives up its tail first: the relay delivers
+    // best-ranked first, so what goes is the lowest-ranked of the biggest.
     const above = Object.entries(kept).filter(([k, v]) => v.length > (FLOOR[k] ?? DEFAULT_FLOOR))
     if (above.length === 0) break
     const first = above.filter(([k]) => !TRIMMED_LAST.has(k))
@@ -485,7 +564,8 @@ export function fit (desks, budget = DEFAULT_DIGEST_BUDGET) {
 }
 
 export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
-  const { kept, trimmed } = fit(corpus.desks, budget)
+  const context = corpus.context || {}
+  const { kept, trimmed } = fit(corpus.desks, budget, context)
   const lines = []
   const p = (s = '') => lines.push(s)
 
@@ -506,7 +586,7 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
   p('## Instrument')
   p('')
   p(`The same window read WITHOUT the lens returned ${corpus.control.length} notes.`)
-  p(`Of those, ${corpus.overlap} also appear in the ${corpus.desks.notes?.length || 0} ranked notes.`)
+  p(`Of those, ${corpus.overlap} also appear in the ${corpus.picked?.read ?? corpus.desks.notes?.length ?? 0} ranked notes.`)
   p('That overlap is the measurement: a low number means the lens is doing the work.')
   p('')
 
@@ -518,10 +598,14 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
     p('validator checks against that, so nothing here limits what you may quote.')
     p('')
     for (const [key, n] of dropped) {
-      p(`- ${key}: showing ${kept[key].length} of ${corpus.desks[key].length} (${n} older ones held back)`)
+      p(`- ${key}: showing ${kept[key].length} of ${corpus.desks[key].length} (the ${n} lowest-ranked held back)`)
     }
     p('')
   }
+
+  // What a short note answers, from the corpus itself or read for it alone.
+  const inCorpus = new Map(Object.values(corpus.desks).flat().map((e) => [e.id, e]))
+  const printed = new Set(Object.values(kept).flat().map((e) => e.id))
 
   for (const desk of DESKS) {
     const events = kept[desk.key] || []
@@ -529,11 +613,22 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
     if (events.length === 0) continue
     p(`## ${desk.label} (${events.length})`)
     p('')
+    if (desk.key === 'notes' && corpus.picked) {
+      const { read, shortReplies, overLimit } = corpus.picked
+      p(`Picked from the ${read} best-ranked: ${shortReplies} very short replies left out, and ${overLimit} beyond any one person's best ${NOTES_PER_AUTHOR}.`)
+      p('"replying to" and "quoting" lines are there only so a short note makes sense. Never')
+      p('quote or cite the post on such a line, or build a story on it: the note under it is the source.')
+      p('')
+    }
     for (const event of events) {
       const title = tagValue(event, 'title') || tagValue(event, 'name') || tagValue(event, 'd')
       const author = corpus.profiles[event.pubkey]?.name || shortNpub(event.pubkey)
       p(`- [${event.id}] kind ${event.kind} · ${author} · ${when(event.created_at)}`)
       if (title) p(`  title: ${title}`)
+      const about = desk.key === 'notes' ? contextOf(event) : null
+      const post = about && (context[about.id] || inCorpus.get(about.id))
+      if (about && printed.has(about.id)) p(`  ${about.how} [${about.id}], in this digest`)
+      else if (post && snippet(post)) p(`  ${about.how} ${corpus.profiles[post.pubkey]?.name || shortNpub(post.pubkey)}: ${snippet(post)}`)
       const text = body(event, EXCERPT[desk.key] ?? DEFAULT_EXCERPT)
       if (text) p(`  ${text}`)
     }
@@ -644,8 +739,23 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
     else desks[result.key] = result.events
   }
 
+  const rankedNotes = desks.notes || []
+  const { kept: pickedNotes, picked } = selectNotes(rankedNotes)
+  desks.notes = pickedNotes
+
+  // The posts short notes answer. Through the lens and its floor like all else,
+  // so nobody outside the reader's web of trust gets words in by being replied
+  // to, but from any day. A paper without them is a poorer one, never no paper.
+  const held = new Set(Object.values(desks).flat().map((e) => e.id))
+  const wanted = [...new Set(pickedNotes.map((e) => contextOf(e)?.id).filter((id) => id && !held.has(id)))]
+  const context = {}
+  if (wanted.length > 0) {
+    const { events } = await req(relay, { ids: wanted, limit: wanted.length, search: `observer:${observerHex} filter:rank:gte:${floor}` }, { idleMs, label: 'context' }).catch(() => ({ events: [] }))
+    for (const event of events) if (wanted.includes(event.id)) context[event.id] = event
+  }
+
   // Bylines. One REQ for every author we are about to print.
-  const authors = [...new Set(Object.values(desks).flat().map((e) => e.pubkey))]
+  const authors = [...new Set([...Object.values(desks).flat(), ...Object.values(context)].map((e) => e.pubkey))]
   const profiles = {}
   if (authors.length > 0) {
     // Chunked: one REQ carrying every author of a busy day is the largest
@@ -666,7 +776,8 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
   }
 
   const all = Object.values(desks).flat()
-  const rankedNoteIds = new Set((desks.notes || []).map((e) => e.id))
+  // Against every ranked note read, not only the ones picked: it measures the lens.
+  const rankedNoteIds = new Set(rankedNotes.map((e) => e.id))
   const overlap = control.filter((e) => rankedNoteIds.has(e.id)).length
 
   // A short code for this edition. It CANNOT be the hash of the page: printing
@@ -693,6 +804,9 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
     windows: Object.fromEntries(DESKS.filter((d) => d.windowSeconds).map((d) => [d.key, until - d.windowSeconds])),
     code,
     desks,
+    // For understanding a short note only: not in `desks`, so never quotable.
+    context,
+    picked,
     control,
     overlap,
     profiles,

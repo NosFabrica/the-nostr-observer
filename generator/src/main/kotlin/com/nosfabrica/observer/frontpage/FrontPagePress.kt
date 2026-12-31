@@ -23,7 +23,7 @@ package com.nosfabrica.observer.frontpage
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.relay.client.INostrClient
-import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchAll
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.fetchAllWithHooks
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.utils.Log
@@ -148,10 +148,17 @@ class FrontPagePress(
     /** Where this app's citations and bylines point ([PaperLinkSet]). */
     private val links: PaperLinkSet = PaperLinkSet.JUMBLE,
 ) {
+    /** In the relay's own order, which is the reader's ranking: `fetchAll` would sort it by time. */
     private suspend fun ask(
         filter: Filter,
         idleMs: Long = deskIdleMs,
-    ): List<Event> = client.fetchAll(relay, filter, idleMs)
+    ): List<Event> {
+        val seen = HashSet<HexKey>()
+        return client
+            .fetchAllWithHooks(mapOf(relay to listOf(filter)), idleMs) { _, event -> seen.add(event.id) }
+            .events
+            .map { it.second }
+    }
 
     /**
      * The Observer's link 4: the same question through the reader's ranking and without it.
@@ -200,7 +207,7 @@ class FrontPagePress(
                     // The same window, no ranking, NO FLOOR.
                     gate.withPermit { ask(deskFilter(listOf(1), since, until, 400, null, floor)) }.also { report(0) }
                 }
-            val desks =
+            val read =
                 DESKS
                     .map { desk ->
                         async {
@@ -211,12 +218,31 @@ class FrontPagePress(
                         }
                     }.awaitAll()
                     .toMap()
+            val picked = selectNotes(read["notes"].orEmpty())
+            val desks = read + ("notes" to picked.kept)
+
+            // The posts short notes answer. Through the reader's ranking and its floor like all
+            // else, so nobody outside the web of trust gets words in by being replied to, but from
+            // any day. A paper without them is a poorer one, never no paper.
+            val held = desks.values.flatten().mapTo(HashSet()) { it.id }
+            val wanted =
+                picked.kept
+                    .mapNotNull { contextOf(it)?.id }
+                    .filter { it !in held }
+                    .distinct()
+            val context =
+                if (wanted.isEmpty()) {
+                    emptyMap()
+                } else {
+                    ask(Filter(ids = wanted, limit = wanted.size, search = "observer:$observer filter:rank:gte:$floor"))
+                        .filter { it.id in wanted }
+                        .associateBy { it.id }
+                }
 
             // Bylines, chunked: one REQ with every author of a busy day is the largest frame
             // this builds, and the relay DROPS an oversized frame in silence.
             val authors =
-                desks.values
-                    .flatten()
+                (desks.values.flatten() + context.values)
                     .flatMap { listOf(it.pubKey) + highlightAuthorKeys(it) }
                     .distinct()
             val nameGate = Semaphore(3)
@@ -227,7 +253,7 @@ class FrontPagePress(
                     .awaitAll()
                     .flatten()
 
-            assemble(observer, relay.url, floor, since, until, desks, control.await(), profilesFrom(profiles), links)
+            assemble(observer, relay.url, floor, since, until, desks, control.await(), profilesFrom(profiles), links, context, picked)
         }
 
     suspend fun print(

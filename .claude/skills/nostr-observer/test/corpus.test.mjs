@@ -155,3 +155,65 @@ test('a quiet day is never trimmed', async () => {
   const quiet = { notes: Array.from({ length: 30 }, (_, i) => ({ id: String(i).padStart(64, '0'), pubkey: 'a', content: 'short', tags: [] })) }
   assert.deepEqual(fit(quiet).trimmed, {})
 })
+
+// --- which notes the writer reads --------------------------------------------
+
+const hex = (n) => n.toString(16).padStart(64, '0')
+const long = 'A post with something in it, said at enough length that it would stand up in a newspaper column by itself.'
+
+test('short replies are dropped, short posts of their own are kept', async () => {
+  const { selectNotes } = await import('../scripts/corpus.mjs')
+  const note = (n, content, tags = []) => ({ id: hex(n), pubkey: hex(1000 + n), kind: 1, created_at: 1, content, tags })
+  const { kept, picked } = selectNotes([
+    note(1, 'GM'),
+    note(2, 'Haha 💯', [['e', hex(90), '', 'root']]),
+    note(3, `nostr:nevent1${'q'.repeat(120)} https://img.example/${'x'.repeat(120)}.jpg`, [['e', hex(90)]]),
+    note(4, long, [['e', hex(90), '', 'reply']]),
+    note(5, 'This one.', [['q', hex(91)], ['e', hex(91)]]),
+    note(6, 'See this', [['e', hex(92), '', 'mention']]),
+    note(7, '中継サーバーが止まった理由は電源ではなく設定の誤りだったと運営者が説明しています', [['e', hex(90)]]),
+  ])
+  assert.deepEqual(kept.map((e) => e.id), [1, 4, 5, 6, 7].map(hex))
+  assert.deepEqual(picked, { read: 7, shortReplies: 2, overLimit: 0 })
+})
+
+test('one person has at most their five best-ranked notes', async () => {
+  const { selectNotes, NOTES_PER_AUTHOR } = await import('../scripts/corpus.mjs')
+  const ranked = Array.from({ length: 8 }, (_, i) => ({ id: hex(i + 1), pubkey: SOMEBODY, kind: 1, created_at: i, content: long, tags: [] }))
+  const { kept, picked } = selectNotes(ranked)
+  assert.deepEqual(kept, ranked.slice(0, NOTES_PER_AUTHOR))
+  assert.equal(picked.overLimit, 3)
+})
+
+test('a short reply is printed with the post it answers, which stays out of the corpus', async () => {
+  const { pull, digest } = await import('../scripts/corpus.mjs')
+  const { closeAll } = await import('../scripts/nostr.mjs')
+  const { fakeRelay, event } = await import('./fakerelay.mjs')
+  const asked = []
+  const parent = event(hex(90), { pubkey: SOMEBODY, content: 'nostr:npub1qqqq Is the relay down\nfor anyone else?' })
+  const reply = event(hex(1), { pubkey: SOMEBODY, content: long, tags: [['e', parent.id, '', 'reply']] })
+  const own = event(hex(2), { pubkey: hex(7), content: long })
+  const answer = event(hex(3), { pubkey: hex(8), content: long, tags: [['e', own.id, '', 'root']] })
+  const gm = event(hex(4), { pubkey: hex(9), content: 'GM', tags: [['e', own.id]] })
+  const relay = await fakeRelay((filters, sub) => {
+    const f = filters[0]
+    asked.push(f)
+    const list = f.ids ? [parent] : f.kinds.includes(1) ? [reply, own, answer, gm] : []
+    return [...list.map((e) => ['EVENT', sub, e]), ['EOSE', sub]]
+  })
+  try {
+    const corpus = await pull({ relay: relay.url, observerHex: OBSERVER, until: 1_786_900_100 })
+    const byId = asked.filter((f) => f.ids)
+    assert.equal(byId.length, 1)
+    assert.deepEqual(byId[0].ids, [parent.id], 'a post already in the corpus is not asked for')
+    assert.match(byId[0].search, new RegExp(`^observer:${OBSERVER} filter:rank:gte:20$`))
+    assert.deepEqual(corpus.desks.notes.map((e) => e.id), [reply.id, own.id, answer.id])
+    assert.equal(corpus.overlap, 4, 'the lens is measured on every note read, not on what was picked')
+    const text = digest(corpus)
+    assert.match(text, /  replying to npub1\S+: Is the relay down for anyone else\?/)
+    assert.ok(text.includes(`  replying to [${own.id}], in this digest`))
+    assert.ok(!text.includes(`[${parent.id}]`), 'no id to cite')
+    assert.match(text, /Picked from the 4 best-ranked: 1 very short replies left out/)
+    assert.ok(!Object.values(corpus.desks).flat().some((e) => e.id === parent.id))
+  } finally { closeAll(); await relay.close() }
+})
