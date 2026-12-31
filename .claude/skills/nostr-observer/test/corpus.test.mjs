@@ -276,6 +276,8 @@ test('a short reply is printed with the post it answers, which stays out of the 
     assert.deepEqual(byId[0].ids, [parent.id], 'a post already in the corpus is not asked for')
     assert.match(byId[0].search, new RegExp(`^observer:${OBSERVER} filter:rank:gte:20$`))
     assert.deepEqual(corpus.desks.notes.map((e) => e.id), [reply.id, own.id, answer.id])
+    assert.deepEqual(corpus.read, { events: 8, voices: 5 }, 'everything read counts, kept or not: four notes, three reactions, one parent')
+    assert.match(digest(corpus), /The day: 3 of 8 events/)
     assert.equal(corpus.overlap, 4, 'the lens is measured on every note read, not on what was picked')
     const text = digest(corpus)
     assert.match(text, /  replying to npub1\S+: Is the relay down for anyone else\?/)

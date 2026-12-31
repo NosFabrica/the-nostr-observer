@@ -168,7 +168,8 @@ runs to a sentence wraps and takes the row with it.
   zone (or its absence) comes from the next rule, not from this example.
 - **The dateline's middle span is `N of M events`.** Those exact words: a real
   edition wrote "562 of 14,793 surfaced", which reads as a verb doing a noun's
-  job and leaves the reader guessing what was surfaced.
+  job and leaves the reader guessing what was surfaced. N is the events kept in
+  the digest, M all the events read; the digest's `The day` line gives both.
 - **Print the closing time with the zone the digest labelled.** A window ending
   in `Z`, or marked UTC, becomes `24h to HH:MM UTC`. Reader-local times come
   already converted — print them as handed over (`24h to HH:MM`) and do not
