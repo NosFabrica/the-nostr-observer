@@ -490,6 +490,12 @@ export function parseImeta (tag) {
   return out
 }
 
+// The desk of posts made to share a picture, how many of its pictures the
+// shortlist takes, and how many one post may put on it.
+const PHOTO_DESK = 'pictures'
+const PHOTO_POSTS = 20
+const ART_PER_POST = 2
+
 /**
  * The shortlist, from `imeta` tags alone. NOTHING IS FETCHED.
  *
@@ -508,7 +514,7 @@ export function parseImeta (tag) {
  * server and alt text is the difference between a missing image degrading to a
  * caption and degrading to a gap.
  */
-export function shortlist (byDesk, profiles, max = 40) {
+export function shortlist (byDesk, profiles, max = 60, responses = null) {
   const art = []
   const seen = new Set()
   const byline = (event) => profiles[event.pubkey]?.name || shortNpub(event.pubkey)
@@ -517,9 +523,11 @@ export function shortlist (byDesk, profiles, max = 40) {
   // fill the shortlist before the recipes are reached. A recipe rarely carries
   // `imeta`: its picture is the NIP-23 `image` tag, or the first image in the
   // markdown.
-  // Then a few covers of articles and of things for sale, found the same way.
-  const covers = [['kitchen', max], ['articles', 12], ['classifieds', 6]].flatMap(([key, most]) =>
-    (byDesk[key] || []).filter((e) => recipeImage(e) && (tagValue(e, 'status') || '').toLowerCase() !== 'sold').slice(0, most).map((event) => ({ key, event })))
+  // Then a few covers of articles and of things for sale, found the same way,
+  // the most answered first.
+  const answered = (a, b) => (responses?.[b.event.id]?.people ?? 0) - (responses?.[a.event.id]?.people ?? 0)
+  const covers = [['kitchen', 3], ['articles', 6], ['classifieds', 3]].flatMap(([key, most]) =>
+    (byDesk[key] || []).filter((e) => recipeImage(e) && (tagValue(e, 'status') || '').toLowerCase() !== 'sold').map((event) => ({ key, event })).sort(answered).slice(0, most))
   for (const { key, event } of covers) {
     if (art.length >= max) return art
     const url = recipeImage(event)
@@ -540,10 +548,18 @@ export function shortlist (byDesk, profiles, max = 40) {
     })
   }
 
-  for (const [deskKey, events] of Object.entries(byDesk)) {
-    if (deskKey === 'kitchen') continue
-    for (const event of events) {
+  // Then the posts made to share a picture, then every other post, the most
+  // answered first and two pictures at most from one post.
+  const photos = (byDesk[PHOTO_DESK] || []).map((event) => ({ deskKey: PHOTO_DESK, event })).sort(answered)
+  const others = Object.entries(byDesk)
+    .filter(([key]) => key !== PHOTO_DESK && key !== 'kitchen')
+    .flatMap(([deskKey, events]) => events.map((event) => ({ deskKey, event }))).sort(answered)
+  for (const [from, most] of [[photos, PHOTO_POSTS], [others, max]]) {
+    const before = art.length
+    for (const { deskKey, event } of from) {
+      let ofPost = 0
       for (const tag of tagsNamed(event, 'imeta')) {
+        if (ofPost === ART_PER_POST || art.length - before === most) break
         const meta = parseImeta(tag)
         const url = meta.url
         if (!url || seen.has(url) || !url.toLowerCase().startsWith('https://')) continue
@@ -567,6 +583,7 @@ export function shortlist (byDesk, profiles, max = 40) {
           desk: deskKey,
           caption: (event.content || '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160),
         })
+        ofPost += 1
         if (art.length >= max) return art
       }
     }
@@ -801,7 +818,7 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
     p('is indistinguishable from one you invented, and the validator will reject it.')
     p('')
     for (const item of corpus.art) {
-      p(`- ${item.id} · ${item.byline} · ${item.width || '?'}x${item.height || '?'} · ${item.mime || 'no declared type'}`)
+      p(`- ${item.id} · ${item.byline} · ${item.width || '?'}x${item.height || '?'} · ${item.mime || 'no declared type'}${item.desk === PHOTO_DESK ? ' · photo post' : ''}${corpus.responses?.[item.eventId] ? ` · ${corpus.responses[item.eventId].people} responded` : ''}`)
       if (item.alt) p(`  alt: ${item.alt}`)
       if (item.caption) p(`  from: ${item.caption}`)
       p(`  event: ${item.eventId}`)
@@ -968,7 +985,7 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
   for (const id of all.map((e) => e.id).sort()) hash.update(id)
   const code = hash.digest('hex').slice(0, 6).toUpperCase()
 
-  const art = shortlist(desks, profiles)
+  const art = shortlist(desks, profiles, undefined, responses)
 
   return {
     observer: observerHex,

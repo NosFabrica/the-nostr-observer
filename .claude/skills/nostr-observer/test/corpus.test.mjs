@@ -294,6 +294,13 @@ test('articles and listings have their covers on the shortlist, a few of each, n
     articles: Array.from({ length: 14 }, (_, i) => cover(`a${i}`)),
     classifieds: [cover('c1', ['status', 'sold']), cover('c2', ['status', 'active'])],
   }, {})
-  assert.deepEqual(art.map((a) => a.eventId), [...Array.from({ length: 12 }, (_, i) => `a${i}`), 'c2'])
-  assert.equal(art[12].desk, 'classifieds')
+  assert.deepEqual(art.map((a) => a.eventId), [...Array.from({ length: 6 }, (_, i) => `a${i}`), 'c2'])
+  assert.equal(art[6].desk, 'classifieds')
+})
+
+test('photo posts come before notes, the most answered first, two pictures at most from one post', () => {
+  const pics = (id, count) => ({ id, pubkey: 'a'.repeat(64), kind: 1, content: '', tags: Array.from({ length: count }, (_, i) => ['imeta', `url https://ex.example/${id}-${i}.jpg`, 'm image/jpeg']) })
+  const responses = { n1: { people: 3 }, n2: { people: 9 }, p1: { people: 1 }, p2: { people: 2 } }
+  const art = shortlist({ notes: [pics('n1', 1), pics('n2', 4)], pictures: [pics('p1', 1), pics('p2', 1)] }, {}, undefined, responses)
+  assert.deepEqual(art.map((a) => a.eventId), ['p2', 'p1', 'n2', 'n2', 'n1'])
 })
