@@ -303,6 +303,7 @@ class PressPrinter(
                             ).also { answered++ }
                     },
                     links = BRAINSTORM_LINKS,
+                    seesPictures = limits.seesPictures != false,
                 ).print(owner, readerName, context = options.context)
             } catch (e: WriterException) {
                 refusals.first?.let { throw GatewayRefusedException(it, e, answered = answered > 0) }

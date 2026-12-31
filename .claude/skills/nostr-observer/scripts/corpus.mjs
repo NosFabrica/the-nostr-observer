@@ -356,6 +356,9 @@ export function selectNotes (ranked, responses = null) {
 
 // --- who responded ---------------------------------------------------------
 
+/** A post whose responses couldn't be read, when the others' could: nobody else has an entry with no people. */
+const UNREAD = { people: 0, replied: 0, shared: 0, reacted: 0, zapped: 0 }
+
 /** Replies and comments, reposts, reactions and zaps. */
 const RESPONSE_KINDS = [1, 1111, 6, 16, 7, 9735]
 
@@ -382,7 +385,7 @@ const addressIn = (event) => (isAddressable(event.kind) ? addressOf(event.kind, 
  * The reads for everything said about `posts`. Through the reader's lens and
  * floor, so a crowd of bots is nobody. A zap receipt is signed by the wallet
  * that took the payment, so there the floor is on the wallet: one nobody trusts
- * can't invent a zap.
+ * can't invent a zap. Who paid is checked apart (`payersToCheck`).
  */
 export function responseFilters (posts, observerHex, floor) {
   const rest = { limit: RESPONSE_LIMIT, search: `observer:${observerHex} sort:rank filter:rank:gte:${floor}` }
@@ -394,12 +397,19 @@ export function responseFilters (posts, observerHex, floor) {
   ]
 }
 
-/** Who a response is from: for a zap, whoever paid it. */
+/** Who a response is from: for a zap, whoever paid it, or null when it was paid anonymously, with a key made for it alone. */
 function responder (event) {
   if (event.kind !== 9735) return event.pubkey
-  const payer = tagValue(event, 'P')
-  if (payer) return payer.toLowerCase()
-  try { return JSON.parse(tagValue(event, 'description')).pubkey || null } catch { return null }
+  let request = null
+  try { request = JSON.parse(tagValue(event, 'description')) } catch { /* a receipt without its request */ }
+  if (Array.isArray(request?.tags) && request.tags.some((t) => t?.[0] === 'anon')) return null
+  const payer = String(tagValue(event, 'P') || request?.pubkey || '').toLowerCase()
+  return HEX64.test(payer) ? payer : null
+}
+
+/** Who paid the zaps in `responses` and isn't in `known`, people the lens already let through. */
+export function payersToCheck (responses, known = new Set()) {
+  return new Set(responses.filter((e) => e.kind === 9735).map(responder).filter((who) => who && !known.has(who)))
 }
 
 /**
@@ -415,16 +425,18 @@ export function dayRead (events) {
  * How many different people responded to each of `posts`, by post id: in all,
  * and how. Its author is never one of them. People, not events, so nobody
  * counts twice for reacting and replying. A post nobody responded to has no entry.
+ * A zap paid anonymously is nobody's, and one paid by any of `strangers`, outside
+ * the reader's web of trust, doesn't count.
  */
-export function countResponses (posts, responses) {
+export function countResponses (posts, responses, strangers = new Set()) {
   const byId = new Map(posts.map((e) => [e.id, e]))
   const byAddress = new Map(posts.map((e) => [addressIn(e), e]).filter(([address]) => address))
   const found = new Map()
   for (const event of new Map(responses.map((e) => [e.id, e])).values()) {
     const who = responder(event)
-    if (!who) continue
+    if (!who || (event.kind === 9735 && strangers.has(who))) continue
     for (const [name, value, , marker] of event.tags || []) {
-      const post = name === 'e' || name === 'q' ? byId.get(value) : name === 'a' ? byAddress.get(value) : null
+      const post = name === 'e' || name === 'q' ? byId.get(String(value).toLowerCase()) : name === 'a' ? byAddress.get(value) : null
       if (!post || post.pubkey === who || post.id === event.id) continue
       const how = event.kind === 7 ? 'reacted' : event.kind === 9735 ? 'zapped'
         : event.kind === 6 || event.kind === 16 || name === 'q' || marker === 'mention' ? 'shared' : 'replied'
@@ -438,18 +450,34 @@ export function countResponses (posts, responses) {
 }
 
 /**
+ * Finds which of `posts` a reply answers, or null: by the post's id, or by the
+ * address of one that has it. A comment on an earlier version of an article has
+ * that version's id, so its `k` says what the address is of.
+ */
+function answeredAmong (posts) {
+  const byId = new Map(posts.map((e) => [e.id, e]))
+  const byAddress = new Map(posts.map((e) => [addressIn(e), e]).filter(([address]) => address))
+  return (reply) => {
+    const id = repliesTo(reply)
+    if (byId.has(id)) return byId.get(id)
+    const post = tagsNamed(reply, 'a').map((t) => byAddress.get(t[1])).find(Boolean)
+    return post && (id === null || tagValue(reply, 'k') === String(post.kind)) ? post : null
+  }
+}
+
+/**
  * The replies shown under `posts`: at most ANSWERS_PER_POST each, best-ranked
  * first, straight answers only (one deeper in the thread answers somebody else),
  * long enough to say something, and by neither the post's author nor the reader.
  * `held` are the posts the paper has already.
  */
 export function pickAnswers (posts, responses, observerHex, held) {
-  const byId = new Map(posts.map((e) => [e.id, e]))
+  const answered = answeredAmong(posts)
   const counts = new Map()
   const out = []
   for (const event of responses) {
     if ((event.kind !== 1 && event.kind !== 1111) || held.has(event.id) || event.pubkey === observerHex || isShort(event)) continue
-    const post = byId.get(repliesTo(event))
+    const post = answered(event)
     if (!post || post.pubkey === event.pubkey || (counts.get(post.id) || 0) >= ANSWERS_PER_POST) continue
     if (out.some((e) => e.id === event.id)) continue
     counts.set(post.id, (counts.get(post.id) || 0) + 1)
@@ -458,9 +486,10 @@ export function pickAnswers (posts, responses, observerHex, held) {
   return out
 }
 
-/** "12 people (5 replied, 3 shared, 8 reacted, 2 zapped)", or "none yet". */
+/** "12 people (5 replied, 3 shared, 8 reacted, 2 zapped)", or "none yet"; UNREAD's when nobody could tell. */
 function responseLine (counts) {
   if (!counts) return 'none yet'
+  if (counts.people === 0) return "couldn't be read"
   const how = ['replied', 'shared', 'reacted', 'zapped'].filter((k) => counts[k] > 0).map((k) => `${counts[k]} ${k}`)
   return `${counts.people} ${counts.people === 1 ? 'person' : 'people'} (${how.join(', ')})`
 }
@@ -489,6 +518,8 @@ export function parseImeta (tag) {
   }
   return out
 }
+
+const isSold = (event) => (tagValue(event, 'status') || '').toLowerCase() === 'sold'
 
 // The desk of posts made to share a picture, how many of its pictures the
 // shortlist takes, and how many one post may put on it.
@@ -527,7 +558,7 @@ export function shortlist (byDesk, profiles, max = 60, responses = null) {
   // the most answered first.
   const answered = (a, b) => (responses?.[b.event.id]?.people ?? 0) - (responses?.[a.event.id]?.people ?? 0)
   const covers = [['kitchen', 3], ['articles', 6], ['classifieds', 3]].flatMap(([key, most]) =>
-    (byDesk[key] || []).filter((e) => recipeImage(e) && (tagValue(e, 'status') || '').toLowerCase() !== 'sold').map((event) => ({ key, event })).sort(answered).slice(0, most))
+    (byDesk[key] || []).filter((e) => recipeImage(e) && !isSold(e)).map((event) => ({ key, event })).sort(answered).slice(0, most))
   for (const { key, event } of covers) {
     if (art.length >= max) return art
     const url = recipeImage(event)
@@ -553,7 +584,8 @@ export function shortlist (byDesk, profiles, max = 60, responses = null) {
   const photos = (byDesk[PHOTO_DESK] || []).map((event) => ({ deskKey: PHOTO_DESK, event })).sort(answered)
   const others = Object.entries(byDesk)
     .filter(([key]) => key !== PHOTO_DESK && key !== 'kitchen')
-    .flatMap(([deskKey, events]) => events.map((event) => ({ deskKey, event }))).sort(answered)
+    .flatMap(([deskKey, events]) => events.map((event) => ({ deskKey, event })))
+    .filter(({ deskKey, event }) => deskKey !== 'classifieds' || !isSold(event)).sort(answered)
   for (const [from, most] of [[photos, PHOTO_POSTS], [others, max]]) {
     const before = art.length
     for (const { deskKey, event } of from) {
@@ -650,7 +682,7 @@ export const DEFAULT_DIGEST_BUDGET = 260_000
  * protect a long-form column nobody asked for is the budget making an
  * editorial decision, which is not its job.
  */
-const FLOOR = { notes: 300, kitchen: 3 }
+const FLOOR = { notes: 300, kitchen: 3, [ANSWERS_DESK]: 0 }
 const DEFAULT_FLOOR = 20
 
 /**
@@ -686,34 +718,42 @@ export function fit (desks, budget = DEFAULT_DIGEST_BUDGET, context = {}) {
     const post = key === 'notes' ? context[contextOf(e)?.id] : null
     return post ? Math.min((post.content || '').length, CONTEXT_CHARS) + 40 : 0
   }
-  const cost = (key, events) => events.reduce((n, e) => n + Math.min((e.content || '').length, EXCERPT[key] ?? DEFAULT_EXCERPT) + 160 + around(key, e), 0)
+  // What each post costs is worked out once: it reads the whole post.
+  const answered = answeredAmong(Object.entries(desks).filter(([k]) => k !== ANSWERS_DESK).flatMap(([, v]) => v))
+  const under = new Map((desks[ANSWERS_DESK] || []).map((e) => [e, answered(e)?.id]))
+  const costs = new Map(Object.entries(desks).flatMap(([key, events]) =>
+    events.map((e) => [e, Math.min((e.content || '').length, EXCERPT[key] ?? DEFAULT_EXCERPT) + 160 + around(key, e)])))
+  const cost = (events) => events.reduce((n, e) => n + costs.get(e), 0)
   const kept = Object.fromEntries(Object.entries(desks).map(([k, v]) => [k, [...v]]))
+  const spent = Object.fromEntries(Object.entries(kept).map(([k, v]) => [k, cost(v)]))
   const trimmed = {}
   // An answer is printed under its post, so it goes when that goes.
   const dropOrphans = () => {
     if (!kept[ANSWERS_DESK]) return
     const posts = new Set(Object.entries(kept).filter(([k]) => k !== ANSWERS_DESK).flatMap(([, v]) => v.map((e) => e.id)))
-    kept[ANSWERS_DESK] = kept[ANSWERS_DESK].filter((e) => posts.has(repliesTo(e)))
+    kept[ANSWERS_DESK] = kept[ANSWERS_DESK].filter((e) => posts.has(under.get(e)))
+    spent[ANSWERS_DESK] = cost(kept[ANSWERS_DESK])
   }
   dropOrphans()
-  let total = Object.entries(kept).reduce((n, [k, v]) => n + cost(k, v), 0)
+  const total = () => Object.values(spent).reduce((n, size) => n + size, 0)
 
-  while (total > budget) {
+  while (total() > budget) {
     // The desk costing the most gives up its tail first: the notes the fewest
     // people responded to, and the lowest-ranked of any other desk.
-    const above = Object.entries(kept).filter(([k, v]) => k !== ANSWERS_DESK && v.length > (FLOOR[k] ?? DEFAULT_FLOOR))
+    const above = Object.keys(kept).filter((k) => kept[k].length > (FLOOR[k] ?? DEFAULT_FLOOR))
     if (above.length === 0) break
-    const first = above.filter(([k]) => !TRIMMED_LAST.has(k))
-    const trimmable = first.length > 0 ? first : above
-    const [key] = trimmable.sort((a, b) => cost(b[0], b[1]) - cost(a[0], a[1]))[0]
+    const first = above.filter((k) => !TRIMMED_LAST.has(k))
+    const key = (first.length > 0 ? first : above).reduce((a, b) => (spent[b] > spent[a] ? b : a))
     const floor = FLOOR[key] ?? DEFAULT_FLOOR
     const drop = Math.min(Math.max(1, Math.ceil(kept[key].length * 0.1)), kept[key].length - floor)
     kept[key] = kept[key].slice(0, -drop)
+    spent[key] = cost(kept[key])
     trimmed[key] = (trimmed[key] || 0) + drop
-    dropOrphans()
-    total = Object.entries(kept).reduce((n, [k, v]) => n + cost(k, v), 0)
+    if (key !== ANSWERS_DESK) dropOrphans()
   }
-  return { kept, trimmed, size: total }
+  // With the ones that went with their posts.
+  if (trimmed[ANSWERS_DESK]) trimmed[ANSWERS_DESK] = desks[ANSWERS_DESK].length - kept[ANSWERS_DESK].length
+  return { kept, trimmed, size: total() }
 }
 
 export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
@@ -764,8 +804,12 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
   // What a short note answers, from the corpus itself or read for it alone.
   const inCorpus = new Map(Object.values(corpus.desks).flat().map((e) => [e.id, e]))
   const printed = new Set(Object.values(kept).flat().map((e) => e.id))
+  const answered = answeredAmong(Object.entries(kept).filter(([k]) => k !== ANSWERS_DESK).flatMap(([, v]) => v))
   const answers = new Map()
-  for (const e of kept[ANSWERS_DESK] || []) answers.set(repliesTo(e), [...(answers.get(repliesTo(e)) || []), e])
+  for (const e of kept[ANSWERS_DESK] || []) {
+    const id = answered(e)?.id
+    answers.set(id, [...(answers.get(id) || []), e])
+  }
 
   if (corpus.responses) {
     p('## Response')
@@ -917,14 +961,65 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
 
   const rankedNotes = desks.notes || []
 
+  // Bylines. Chunked: one REQ carrying every author of a busy day is the largest
+  // frame this skill builds, and going over the cap throws at the very end,
+  // after every desk has already been paid for.
+  const perChunk = Math.max(1, Math.floor((MAX_REQ_BYTES * 0.8) / 70))
+  const namesOf = async (authors) => {
+    const chunks = []
+    for (let at = 0; at < authors.length; at += perChunk) chunks.push(authors.slice(at, at + perChunk))
+    // `include:spam` because a profile fetch names no observer and the auth
+    // gate closes it without one — and a byline read should not be ranked.
+    return (await pool(chunks, 3, async (some) => (await req(relay, { kinds: [0], authors: some, search: INCLUDE_SPAM }, { label: 'profiles' })).events)).flat()
+  }
+  // A read that didn't finish, asked once more. It never fails the paper.
+  const readTwice = async (filter, label) => {
+    const read = () => req(relay, filter, { idleMs, label }).catch((e) => ({ events: [], note: e.message }))
+    const first = await read()
+    return first.note === null ? first : read()
+  }
+  const rankedOnly = `observer:${observerHex} filter:rank:gte:${floor}`
+
   // Who responded to what. Through the lens like all else, over any time since.
   // A read that fails or comes back empty says nothing about the posts, so
   // then none is dropped for having no response.
-  const asked = [...rankedNotes.filter((e) => !isShortReply(e)), ...Object.entries(desks).filter(([k]) => k !== 'notes' && showsResponse(k)).flatMap(([, v]) => v)]
-  const reads = await pool(responseFilters(asked, observerHex, floor), 3, (filter) => req(relay, filter, { idleMs, label: 'responses' }).catch((e) => ({ events: [], note: e.message })))
+  const longNotes = rankedNotes.filter((e) => !isShortReply(e))
+  const asked = [...longNotes, ...Object.entries(desks).filter(([k]) => k !== 'notes' && showsResponse(k)).flatMap(([, v]) => v)]
+  const ranked = new Map(results.flatMap((r) => r.arrived || []).map((e) => [e.id, e]))
+
+  // The posts short notes answer. Through the lens and its floor like all else,
+  // so nobody outside the reader's web of trust gets words in by being replied
+  // to, but from any day. A paper without them is a poorer one, never no paper.
+  const unread = [...new Set(longNotes.map((e) => contextOf(e)?.id).filter((id) => id && !ranked.has(id)))]
+  // The names of those who posted are read beside what was said of the posts.
+  const posters = new Set([...asked, ...Object.entries(desks).filter(([k]) => !showsResponse(k)).flatMap(([, v]) => v)].map((e) => e.pubkey))
+  const filters = responseFilters(asked, observerHex, floor)
+  const [reads, parents, posterNames] = await Promise.all([
+    pool(filters, 3, (filter) => readTwice(filter, 'responses')),
+    unread.length > 0 ? req(relay, { ids: unread, limit: unread.length, search: rankedOnly }, { idleMs, label: 'context' }).then((r) => r.events, () => []) : [],
+    namesOf([...posters]),
+  ])
   const said = reads.flatMap((r) => r.events)
-  const counts = countResponses(asked, said)
-  const responses = Object.keys(counts).length > 0 && reads.every((r) => r.note === null) ? counts : null
+
+  // A wallet the reader trusts takes anybody's money, so who paid a zap is ranked
+  // too: a profile read through the lens answers for those above the floor alone.
+  const known = new Set([...ranked.values(), ...said, ...parents].filter((e) => e.kind !== 9735).map((e) => e.pubkey))
+  const payers = [...payersToCheck(said, known)]
+  const laterAuthors = new Set([...said.filter((e) => e.kind === 1 || e.kind === 1111), ...parents].map((e) => e.pubkey))
+  const [trusted, laterNames] = await Promise.all([
+    payers.length > 0 ? readTwice({ kinds: [0], authors: payers, limit: payers.length, search: rankedOnly }, 'payers') : null,
+    namesOf([...laterAuthors].filter((who) => !posters.has(who))),
+  ])
+  const above = new Set(trusted?.events.map((e) => e.pubkey))
+  const strangers = new Set(trusted?.note === null ? payers.filter((who) => !above.has(who)) : [])
+
+  const counts = countResponses(asked, said, strangers)
+  // What was said of articles is one read, of the posts themselves two others:
+  // without the first, only the posts it was about are unread.
+  const failed = filters.filter((_, i) => reads[i].note !== null)
+  const responses = Object.keys(counts).length > 0 && failed.every((f) => f['#a'])
+    ? { ...(failed.length > 0 ? Object.fromEntries(asked.filter(addressIn).map((e) => [e.id, UNREAD])) : {}), ...counts }
+    : null
 
   const { kept: pickedNotes, picked } = selectNotes(rankedNotes, responses)
   desks.notes = pickedNotes
@@ -935,38 +1030,17 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
     if (answers.length > 0) desks[ANSWERS_DESK] = answers
   }
 
-  // The posts short notes answer. Through the lens and its floor like all else,
-  // so nobody outside the reader's web of trust gets words in by being replied
-  // to, but from any day. A paper without them is a poorer one, never no paper.
+  // What the kept notes answer, but for the posts the paper has already.
   const held = new Set(Object.values(desks).flat().map((e) => e.id))
-  const wanted = [...new Set(pickedNotes.map((e) => contextOf(e)?.id).filter((id) => id && !held.has(id)))]
-  const context = {}
-  let parents = []
-  if (wanted.length > 0) {
-    const { events } = await req(relay, { ids: wanted, limit: wanted.length, search: `observer:${observerHex} filter:rank:gte:${floor}` }, { idleMs, label: 'context' }).catch(() => ({ events: [] }))
-    parents = events
-    for (const event of events) if (wanted.includes(event.id)) context[event.id] = event
-  }
+  const wanted = new Set(pickedNotes.map((e) => contextOf(e)?.id).filter((id) => id && !held.has(id)))
+  const context = Object.fromEntries([...parents, ...ranked.values()].filter((e) => wanted.has(e.id)).map((e) => [e.id, e]))
 
-  // Bylines. One REQ for every author we are about to print.
-  const authors = [...new Set([...Object.values(desks).flat(), ...Object.values(context)].map((e) => e.pubkey))]
   const profiles = {}
-  if (authors.length > 0) {
-    // Chunked: one REQ carrying every author of a busy day is the largest
-    // frame this skill builds, and going over the cap throws at the very end,
-    // after every desk has already been paid for.
-    const perChunk = Math.max(1, Math.floor((MAX_REQ_BYTES * 0.8) / 70))
-    const chunks = []
-    for (let at = 0; at < authors.length; at += perChunk) chunks.push(authors.slice(at, at + perChunk))
-    // `include:spam` because a profile fetch names no observer and the auth
-    // gate closes it without one — and a byline read should not be ranked.
-    const found = (await pool(chunks, 3, async (some) => (await req(relay, { kinds: [0], authors: some, search: INCLUDE_SPAM }, { label: 'profiles' })).events)).flat()
-    for (const event of found.sort((a, b) => a.created_at - b.created_at)) {
-      let meta = {}
-      try { meta = JSON.parse(event.content || '{}') } catch { /* a kind 0 that is not JSON */ }
-      const name = meta.display_name || meta.displayName || meta.name || null
-      profiles[event.pubkey] = { name: name && String(name).trim() ? String(name).trim() : null, nip05: meta.nip05 || null }
-    }
+  for (const event of [...posterNames, ...laterNames].sort((a, b) => a.created_at - b.created_at)) {
+    let meta = {}
+    try { meta = JSON.parse(event.content || '{}') || {} } catch { /* a kind 0 that is not JSON */ }
+    const name = meta.display_name || meta.displayName || meta.name || null
+    profiles[event.pubkey] = { name: name && String(name).trim() ? String(name).trim() : null, nip05: meta.nip05 || null }
   }
 
   const all = Object.values(desks).flat()
@@ -1002,7 +1076,7 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
     context,
     picked,
     // Everything read for the paper, kept or not. The control run measures the network, so it isn't in it.
-    read: dayRead([...results.flatMap((r) => r.arrived || []), ...said, ...parents]),
+    read: dayRead([...ranked.values(), ...said, ...parents]),
     // By post id: how many people responded, and how. Null when it couldn't be read.
     responses,
     control,
