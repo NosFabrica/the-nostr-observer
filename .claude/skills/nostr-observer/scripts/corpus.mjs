@@ -320,24 +320,140 @@ export function repliesTo (event) {
   return (tags.find((t) => t.marker === 'reply') || tags.find((t) => t.marker === 'root') || tags.at(-1))?.id ?? null
 }
 
+/** Fewer bytes of its own words than SHORT_REPLY_BYTES. Bytes, not characters: 40 characters of Japanese is a sentence. */
+const isShort = (event) => Buffer.byteLength(ownWords(event)) < SHORT_REPLY_BYTES
+
+/** A reply too short to be a story: "GM", "Haha". A short post of its own is not one. */
+export const isShortReply = (event) => repliesTo(event) !== null && isShort(event)
+
 /**
  * The notes worth the writer's reading, of `ranked` (best first): no short
- * replies, and at most NOTES_PER_AUTHOR of anyone's. A short post of its own is
- * kept. Bytes, not characters: 40 characters of Japanese is a sentence.
+ * replies, none that nobody responded to, and at most NOTES_PER_AUTHOR of
+ * anyone's. Those the most people responded to come first, and the relay's
+ * ranking orders the rest. Without `responses` (they couldn't be read) nothing
+ * is dropped for having none, and the ranking stands.
  */
-export function selectNotes (ranked) {
+export function selectNotes (ranked, responses = null) {
+  const long = ranked.filter((e) => !isShortReply(e))
+  const people = (e) => responses?.[e.id]?.people ?? 0
+  const answered = responses ? long.filter((e) => people(e) > 0).sort((a, b) => people(b) - people(a)) : long
   const perAuthor = new Map()
-  const kept = []
-  let shortReplies = 0
-  let overLimit = 0
-  for (const event of ranked) {
-    if (repliesTo(event) && Buffer.byteLength(ownWords(event)) < SHORT_REPLY_BYTES) { shortReplies++; continue }
-    const count = perAuthor.get(event.pubkey) || 0
-    if (count >= NOTES_PER_AUTHOR) { overLimit++; continue }
-    perAuthor.set(event.pubkey, count + 1)
-    kept.push(event)
+  const kept = answered.filter((event) => {
+    const count = (perAuthor.get(event.pubkey) || 0) + 1
+    perAuthor.set(event.pubkey, count)
+    return count <= NOTES_PER_AUTHOR
+  })
+  return {
+    kept,
+    picked: {
+      read: ranked.length,
+      shortReplies: ranked.length - long.length,
+      noResponse: long.length - answered.length,
+      overLimit: answered.length - kept.length,
+    },
   }
-  return { kept, picked: { read: ranked.length, shortReplies, overLimit } }
+}
+
+// --- who responded ---------------------------------------------------------
+
+/** Replies and comments, reposts, reactions and zaps. */
+const RESPONSE_KINDS = [1, 1111, 6, 16, 7, 9735]
+
+/** Room for a busy day: 2,700 responses to 830 posts, measured 2026-12-31. */
+const RESPONSE_LIMIT = 20_000
+
+/** The desks whose posts are stories or nothing: one that nobody responded to is dropped. */
+const NEEDS_RESPONSE = new Set(['notes', 'pictures', 'polls', 'videos', 'shorts', 'highlights'])
+
+/** The desks that also have a listing to run in. Their posts are kept, marked as having no response. */
+const LISTED_ANYWAY = new Set(['articles', 'wiki', 'apps', 'files', 'git'])
+
+const showsResponse = (key) => NEEDS_RESPONSE.has(key) || LISTED_ANYWAY.has(key)
+
+/** The desk of replies shown under the post they answer. In `desks`, so they can be quoted and cited. */
+export const ANSWERS_DESK = 'answers'
+
+/** The most replies shown under one post: the best-ranked that say something. */
+export const ANSWERS_PER_POST = 3
+
+const addressIn = (event) => (isAddressable(event.kind) ? addressOf(event.kind, event.pubkey, tagValue(event, 'd') ?? '') : null)
+
+/**
+ * The reads for everything said about `posts`. Through the reader's lens and
+ * floor, so a crowd of bots is nobody. A zap receipt is signed by the wallet
+ * that took the payment, so there the floor is on the wallet: one nobody trusts
+ * can't invent a zap.
+ */
+export function responseFilters (posts, observerHex, floor) {
+  const rest = { limit: RESPONSE_LIMIT, search: `observer:${observerHex} sort:rank filter:rank:gte:${floor}` }
+  const ids = posts.map((e) => e.id)
+  const addresses = posts.map(addressIn).filter(Boolean)
+  return [
+    ...(ids.length > 0 ? [{ kinds: RESPONSE_KINDS, '#e': ids, ...rest }, { kinds: [1], '#q': ids, ...rest }] : []),
+    ...(addresses.length > 0 ? [{ kinds: RESPONSE_KINDS, '#a': addresses, ...rest }] : []),
+  ]
+}
+
+/** Who a response is from: for a zap, whoever paid it. */
+function responder (event) {
+  if (event.kind !== 9735) return event.pubkey
+  const payer = tagValue(event, 'P')
+  if (payer) return payer.toLowerCase()
+  try { return JSON.parse(tagValue(event, 'description')).pubkey || null } catch { return null }
+}
+
+/**
+ * How many different people responded to each of `posts`, by post id: in all,
+ * and how. Its author is never one of them. People, not events, so nobody
+ * counts twice for reacting and replying. A post nobody responded to has no entry.
+ */
+export function countResponses (posts, responses) {
+  const byId = new Map(posts.map((e) => [e.id, e]))
+  const byAddress = new Map(posts.map((e) => [addressIn(e), e]).filter(([address]) => address))
+  const found = new Map()
+  for (const event of new Map(responses.map((e) => [e.id, e])).values()) {
+    const who = responder(event)
+    if (!who) continue
+    for (const [name, value, , marker] of event.tags || []) {
+      const post = name === 'e' || name === 'q' ? byId.get(value) : name === 'a' ? byAddress.get(value) : null
+      if (!post || post.pubkey === who || post.id === event.id) continue
+      const how = event.kind === 7 ? 'reacted' : event.kind === 9735 ? 'zapped'
+        : event.kind === 6 || event.kind === 16 || name === 'q' || marker === 'mention' ? 'shared' : 'replied'
+      const by = found.get(post.id) || { people: new Set(), replied: new Set(), shared: new Set(), reacted: new Set(), zapped: new Set() }
+      by.people.add(who)
+      by[how].add(who)
+      found.set(post.id, by)
+    }
+  }
+  return Object.fromEntries([...found].map(([id, by]) => [id, Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v.size]))]))
+}
+
+/**
+ * The replies shown under `posts`: at most ANSWERS_PER_POST each, best-ranked
+ * first, straight answers only (one deeper in the thread answers somebody else),
+ * long enough to say something, and by neither the post's author nor the reader.
+ * `held` are the posts the paper has already.
+ */
+export function pickAnswers (posts, responses, observerHex, held) {
+  const byId = new Map(posts.map((e) => [e.id, e]))
+  const counts = new Map()
+  const out = []
+  for (const event of responses) {
+    if ((event.kind !== 1 && event.kind !== 1111) || held.has(event.id) || event.pubkey === observerHex || isShort(event)) continue
+    const post = byId.get(repliesTo(event))
+    if (!post || post.pubkey === event.pubkey || (counts.get(post.id) || 0) >= ANSWERS_PER_POST) continue
+    if (out.some((e) => e.id === event.id)) continue
+    counts.set(post.id, (counts.get(post.id) || 0) + 1)
+    out.push(event)
+  }
+  return out
+}
+
+/** "12 people (5 replied, 3 shared, 8 reacted, 2 zapped)", or "none yet". */
+function responseLine (counts) {
+  if (!counts) return 'none yet'
+  const how = ['replied', 'shared', 'reacted', 'zapped'].filter((k) => counts[k] > 0).map((k) => `${counts[k]} ${k}`)
+  return `${counts.people} ${counts.people === 1 ? 'person' : 'people'} (${how.join(', ')})`
 }
 
 /** The post a short note answers or quotes, without which it may not make sense, or null. */
@@ -484,7 +600,7 @@ function when (ts) {
  * and opening say whether it is a story, and the whole text is in corpus.json
  * if it turns out to be.
  */
-const EXCERPT = { notes: 500, articles: 400, wiki: 300, classifieds: 300, files: 200, git: 200, apps: 200, kitchen: Infinity }
+const EXCERPT = { notes: 500, answers: 300, articles: 400, wiki: 300, classifieds: 300, files: 200, git: 200, apps: 200, kitchen: Infinity }
 const DEFAULT_EXCERPT = 500
 
 /**
@@ -505,7 +621,7 @@ export const DEFAULT_DIGEST_BUDGET = 260_000
  * protect a long-form column nobody asked for is the budget making an
  * editorial decision, which is not its job.
  */
-const FLOOR = { notes: 400, kitchen: 3 }
+const FLOOR = { notes: 300, kitchen: 3 }
 const DEFAULT_FLOOR = 20
 
 /**
@@ -541,15 +657,22 @@ export function fit (desks, budget = DEFAULT_DIGEST_BUDGET, context = {}) {
     const post = key === 'notes' ? context[contextOf(e)?.id] : null
     return post ? Math.min((post.content || '').length, CONTEXT_CHARS) + 40 : 0
   }
-  const cost = (key, events) => events.reduce((n, e) => n + Math.min((e.content || '').length, EXCERPT[key] ?? DEFAULT_EXCERPT) + 120 + around(key, e), 0)
+  const cost = (key, events) => events.reduce((n, e) => n + Math.min((e.content || '').length, EXCERPT[key] ?? DEFAULT_EXCERPT) + 160 + around(key, e), 0)
   const kept = Object.fromEntries(Object.entries(desks).map(([k, v]) => [k, [...v]]))
   const trimmed = {}
+  // An answer is printed under its post, so it goes when that goes.
+  const dropOrphans = () => {
+    if (!kept[ANSWERS_DESK]) return
+    const posts = new Set(Object.entries(kept).filter(([k]) => k !== ANSWERS_DESK).flatMap(([, v]) => v.map((e) => e.id)))
+    kept[ANSWERS_DESK] = kept[ANSWERS_DESK].filter((e) => posts.has(repliesTo(e)))
+  }
+  dropOrphans()
   let total = Object.entries(kept).reduce((n, [k, v]) => n + cost(k, v), 0)
 
   while (total > budget) {
-    // The desk costing the most gives up its tail first: the relay delivers
-    // best-ranked first, so what goes is the lowest-ranked of the biggest.
-    const above = Object.entries(kept).filter(([k, v]) => v.length > (FLOOR[k] ?? DEFAULT_FLOOR))
+    // The desk costing the most gives up its tail first: the notes the fewest
+    // people responded to, and the lowest-ranked of any other desk.
+    const above = Object.entries(kept).filter(([k, v]) => k !== ANSWERS_DESK && v.length > (FLOOR[k] ?? DEFAULT_FLOOR))
     if (above.length === 0) break
     const first = above.filter(([k]) => !TRIMMED_LAST.has(k))
     const trimmable = first.length > 0 ? first : above
@@ -558,6 +681,7 @@ export function fit (desks, budget = DEFAULT_DIGEST_BUDGET, context = {}) {
     const drop = Math.min(Math.max(1, Math.ceil(kept[key].length * 0.1)), kept[key].length - floor)
     kept[key] = kept[key].slice(0, -drop)
     trimmed[key] = (trimmed[key] || 0) + drop
+    dropOrphans()
     total = Object.entries(kept).reduce((n, [k, v]) => n + cost(k, v), 0)
   }
   return { kept, trimmed, size: total }
@@ -598,7 +722,7 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
     p('validator checks against that, so nothing here limits what you may quote.')
     p('')
     for (const [key, n] of dropped) {
-      p(`- ${key}: showing ${kept[key].length} of ${corpus.desks[key].length} (the ${n} lowest-ranked held back)`)
+      p(`- ${key}: showing ${kept[key].length} of ${corpus.desks[key].length} (${key === 'notes' && corpus.responses ? `the ${n} with the least response` : `the ${n} lowest-ranked`} held back)`)
     }
     p('')
   }
@@ -606,6 +730,18 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
   // What a short note answers, from the corpus itself or read for it alone.
   const inCorpus = new Map(Object.values(corpus.desks).flat().map((e) => [e.id, e]))
   const printed = new Set(Object.values(kept).flat().map((e) => e.id))
+  const answers = new Map()
+  for (const e of kept[ANSWERS_DESK] || []) answers.set(repliesTo(e), [...(answers.get(repliesTo(e)) || []), e])
+
+  if (corpus.responses) {
+    p('## Response')
+    p('')
+    p('"response" is how many different people in the reader\'s web of trust answered,')
+    p('shared, reacted to or zapped a post. "answer" lines are what some of them said:')
+    p('quote and cite those like any post, by their own id. A post with "none yet" is not a')
+    p('story: it may run only as a line in a listing, such as Long Reads.')
+    p('')
+  }
 
   for (const desk of DESKS) {
     const events = kept[desk.key] || []
@@ -614,8 +750,10 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
     p(`## ${desk.label} (${events.length})`)
     p('')
     if (desk.key === 'notes' && corpus.picked) {
-      const { read, shortReplies, overLimit } = corpus.picked
-      p(`Picked from the ${read} best-ranked: ${shortReplies} very short replies left out, and ${overLimit} beyond any one person's best ${NOTES_PER_AUTHOR}.`)
+      const { read, shortReplies, noResponse, overLimit } = corpus.picked
+      p(`Picked from the ${read} best-ranked: left out are ${shortReplies} very short replies, ${noResponse} posts nobody responded to, and ${overLimit} beyond any one person's best ${NOTES_PER_AUTHOR}.`)
+      if (corpus.responses) p('Those the most people responded to come first.')
+      else p('The responses to these posts could not be read, so none was left out for having none.')
       p('"replying to" and "quoting" lines are there only so a short note makes sense. Never')
       p('quote or cite the post on such a line, or build a story on it: the note under it is the source.')
       p('')
@@ -625,12 +763,16 @@ export function digest (corpus, budget = DEFAULT_DIGEST_BUDGET) {
       const author = corpus.profiles[event.pubkey]?.name || shortNpub(event.pubkey)
       p(`- [${event.id}] kind ${event.kind} · ${author} · ${when(event.created_at)}`)
       if (title) p(`  title: ${title}`)
+      if (corpus.responses && showsResponse(desk.key)) p(`  response: ${responseLine(corpus.responses[event.id])}`)
       const about = desk.key === 'notes' ? contextOf(event) : null
       const post = about && (context[about.id] || inCorpus.get(about.id))
       if (about && printed.has(about.id)) p(`  ${about.how} [${about.id}], in this digest`)
       else if (post && snippet(post)) p(`  ${about.how} ${corpus.profiles[post.pubkey]?.name || shortNpub(post.pubkey)}: ${snippet(post)}`)
       const text = body(event, EXCERPT[desk.key] ?? DEFAULT_EXCERPT)
       if (text) p(`  ${text}`)
+      for (const answer of answers.get(event.id) || []) {
+        p(`  answer [${answer.id}] ${corpus.profiles[answer.pubkey]?.name || shortNpub(answer.pubkey)}: ${body(answer, EXCERPT[ANSWERS_DESK])}`)
+      }
     }
     p('')
   }
@@ -740,8 +882,24 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
   }
 
   const rankedNotes = desks.notes || []
-  const { kept: pickedNotes, picked } = selectNotes(rankedNotes)
+
+  // Who responded to what. Through the lens like all else, over any time since.
+  // A read that fails or comes back empty says nothing about the posts, so
+  // then none is dropped for having no response.
+  const asked = [...rankedNotes.filter((e) => !isShortReply(e)), ...Object.entries(desks).filter(([k]) => k !== 'notes' && showsResponse(k)).flatMap(([, v]) => v)]
+  const reads = await pool(responseFilters(asked, observerHex, floor), 3, (filter) => req(relay, filter, { idleMs, label: 'responses' }).catch((e) => ({ events: [], note: e.message })))
+  const said = reads.flatMap((r) => r.events)
+  const counts = countResponses(asked, said)
+  const responses = Object.keys(counts).length > 0 && reads.every((r) => r.note === null) ? counts : null
+
+  const { kept: pickedNotes, picked } = selectNotes(rankedNotes, responses)
   desks.notes = pickedNotes
+  if (responses) {
+    for (const key of NEEDS_RESPONSE) if (key !== 'notes' && desks[key]) desks[key] = desks[key].filter((e) => responses[e.id])
+    const shown = Object.entries(desks).filter(([k]) => showsResponse(k)).flatMap(([, v]) => v)
+    const answers = pickAnswers(shown, said, observerHex, new Set(Object.values(desks).flat().map((e) => e.id)))
+    if (answers.length > 0) desks[ANSWERS_DESK] = answers
+  }
 
   // The posts short notes answer. Through the lens and its floor like all else,
   // so nobody outside the reader's web of trust gets words in by being replied
@@ -807,6 +965,8 @@ export async function pull ({ relay, observerHex, floor = DEFAULT_TRUST_FLOOR, u
     // For understanding a short note only: not in `desks`, so never quotable.
     context,
     picked,
+    // By post id: how many people responded, and how. Null when it couldn't be read.
+    responses,
     control,
     overlap,
     profiles,
