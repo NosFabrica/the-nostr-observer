@@ -298,7 +298,7 @@ class PressPrinter(
                                 model,
                                 call.messages,
                                 outputLimitFor(limits, call),
-                                options.effort,
+                                call.effort(options.effort),
                                 onEvent,
                             ).also { answered++ }
                     },

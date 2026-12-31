@@ -282,6 +282,7 @@ You will be given a shortlist of available art, each with an id like `art-3`.
 - **Put one at the top of the page**, with the lead or a main story beside it. When none
   of those stories has a picture, run a photograph the list marks `photo post` there
   instead: somebody shared it on a picture app, for its own sake. It stands on its own.
+  Look at the pictures for this place before you choose (`scripts/look.mjs`).
   Its caption says who took it and what their post says, and nothing about it may suggest
   that it shows the story next to it.
 - Three to five pictures on an ordinary day: the one at the top, one or two with other
